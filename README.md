@@ -144,7 +144,8 @@ y2y refresh <dataset_id>
   `terms_of_use`, `acknowledgements`, `agol_item_id`, `internal_notes`,
   `agol_format`, `authoritative`, `temporal_start`, `temporal_end`, plus
   `status` between `active` and `deprecated` (deprecating a published
-  dataset removes its layer from AGOL; the file and row stay). Locked columns
+  dataset removes its layer from AGOL unless the layer is still in use; the
+  file and row stay). Locked columns
   (checksum, size, mtime, CRS, bbox, `dataset_id`, `file_path`,
   `category`, `subcategory`, `date_added`, `source_format`,
   `source_filename`, `source_crs`, `source_layer`) cannot be edited
@@ -248,7 +249,8 @@ publish and never touched again; `y2y agol-sync restyle <id>` resets one
 layer to it. Layers are visible at all zoom levels by default. Newly published feature layers allow organization members to
 export the data, and a dataset whose `authoritative` column is `yes` gets
 the "Authoritative" badge. The weekly reconcile also removes layers of
-deprecated or tombstoned datasets and audits the Y2Y Conservation Atlas
+tombstoned datasets and of deprecated datasets that nothing uses, lists
+deprecated layers due for a delete-or-snooze review, and audits the Y2Y Conservation Atlas
 group (report only).
 
 **Auto-sync is on by default.** Editing a published row

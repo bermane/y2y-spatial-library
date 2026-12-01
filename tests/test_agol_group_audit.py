@@ -67,10 +67,12 @@ def _gis(
 
 def _insert(db, dataset_id: str, **kwargs: Any) -> None:
     status = kwargs.pop("status", "active")
+    review_date = kwargs.pop("agol_removal_review_date", None)
     row = _full_row(
         dataset_id=dataset_id, file_path=f"Water/{dataset_id}.gpkg", **kwargs,
     )
     row["status"] = status
+    row["agol_removal_review_date"] = review_date
     inventory_manager.insert_dataset(db, row)
 
 
@@ -180,6 +182,22 @@ def test_item_of_inactive_dataset_is_flagged(
     assert audit.tracked_count == 0
     # An inactive row is never reported as "not in group".
     assert audit.not_in_group == []
+
+
+def test_deprecated_layer_kept_for_review_is_not_flagged(
+    project_tree, _config,
+) -> None:
+    db = project_tree["db"]
+    _insert(
+        db, "ds_old", agol_item_id="item_old", status="deprecated",
+        agol_removal_review_date="2027-04-01",
+    )
+    gis = _gis([_item("item_old")])
+
+    audit = agol_group_audit.audit_group(db, gis, _config)
+
+    assert audit.should_be_gone == []
+    assert audit.tracked_count == 1
 
 
 def test_non_layer_items_are_counted_by_type_only(project_tree, _config) -> None:

@@ -18,7 +18,7 @@ how-to see `README.md`.
 9. [AGOL: reconcile (bidirectional)](#9-agol-reconcile-bidirectional)
 10. [AGOL: pull](#10-agol-pull)
 11. [AGOL: adopt](#11-agol-adopt)
-12. [AGOL: unpublish](#12-agol-unpublish)
+12. [AGOL: usage and unpublish](#12-agol-usage-and-unpublish)
 13. [Vector Tile Layer workflow](#13-vector-tile-layer-workflow)
 14. [Reference tables](#14-reference-tables)
 15. [Workflows / recipes](#15-workflows--recipes)
@@ -186,15 +186,23 @@ The review date itself (`next_update_due`) is kept by the pipeline and
 cannot be set here: use `y2y snooze`. `update_frequency` stays in the
 catalogue, so changing only it does not push anything to AGOL.
 
-**Deprecating removes the layer from AGOL.** `--set status=deprecated`
-on a published dataset warns you, asks for confirmation, then
-permanently deletes its AGOL item(s). The library file and the
-catalogue row are kept. Answering no changes nothing. If AGOL cannot be
-reached, the status still changes and the next
-`y2y agol-sync reconcile` removes the layer. Web maps and apps that use
-the layer will show it as broken, and styling saved on the layer is
-lost, so check on AGOL first when in doubt. `--set status=active`
-publishes the dataset again as a **new** item with a new ID.
+**Deprecating takes the layer off AGOL, unless it is still in use.**
+`--set status=deprecated` on a published dataset warns you, asks for
+confirmation, then checks whether the layer is used: in a web map in
+the organisation, or requested in the last six months.
+
+- **Not in use:** its AGOL item(s) are permanently deleted. Styling
+  saved on the layer is lost.
+- **In use:** the layer stays on AGOL with the **Deprecated** badge,
+  and comes up in the reconcile report at the next removal review
+  (1 April or 1 October) for you to delete or snooze. See
+  `y2y agol-sync usage` for what uses it.
+
+The library file and the catalogue row are kept either way. Answering
+no changes nothing. If AGOL cannot be reached, the status still changes
+and the next `y2y agol-sync reconcile` does the check. `--set
+status=active` publishes the dataset again: as a **new** item if the
+layer was deleted, on the same item if it was kept.
 
 ```bash
 y2y update ds_01ABC --set summary="Revised text"
@@ -204,7 +212,7 @@ y2y update ds_01ABC --set tags=NA --set authoritative=no
 y2y update ds_01ABC --set temporal_start=2020 --set temporal_end=2020
 y2y update ds_01ABC --set update_frequency=annually    # review every 1 April
 y2y update ds_01ABC --set update_frequency=NA          # no more updates expected
-y2y update ds_01ABC --set status=deprecated     # also removes it from AGOL
+y2y update ds_01ABC --set status=deprecated     # off AGOL, unless still in use
 y2y update ds_01ABC --set status=active         # publishes it again (new item)
 ```
 
@@ -265,6 +273,12 @@ entry. Nothing is sent to AGOL.
 Refused for a dataset with no update schedule (`update_frequency` is
 `NA`) and for one that is deprecated or tombstoned.
 
+**Deprecated layers kept on AGOL.** The one exception: a deprecated
+dataset whose layer was kept on AGOL because it was still in use. When
+`y2y agol-sync reconcile` lists it under "delete or snooze",
+`y2y snooze <id>` keeps the layer until the next removal review
+(1 April or 1 October). `--until` does not apply there.
+
 ```bash
 y2y snooze ds_01ABC                          # ask again at the next review date
 y2y snooze ds_01ABC --until 2027-06-01 --reason "2026 edition due in May"
@@ -296,8 +310,9 @@ y2y tombstone ds_01ABC --reason "superseded by 2025 update"
 
 **Auto-sync note:** `update` / `rename` / `refresh` on a published row
 auto-mark it `pending_push` and attempt a best-effort AGOL push (see §8).
-Deprecating or tombstoning a published row removes its AGOL item(s)
-instead.
+Tombstoning a published row removes its AGOL item(s) instead.
+Deprecating one removes them if the layer is not in use, and otherwise
+keeps the layer marked Deprecated.
 
 ---
 
@@ -431,7 +446,9 @@ y2y agol-sync status [--deep]
 
 Report how many `active` rows are in each `sync_status` and each
 `agol_format`, and list deprecated or tombstoned datasets whose layer is
-still on AGOL. It prints counts, not one line per dataset.
+still on AGOL: those waiting for the next reconcile, and those kept
+marked Deprecated with their removal review date. It prints counts, not
+one line per dataset.
 
 | Option   | Description |
 | -------- | ----------- |
@@ -538,10 +555,23 @@ row waits for the next `reconcile` / `push --all-dirty`. Set
 y2y agol-sync reconcile [--dry-run] [--actor TEXT]
 ```
 
-First, remove the AGOL item(s) of every `deprecated` or `tombstoned`
-row that is still linked to AGOL (the safety net for a removal that
-could not happen when the status changed). Then, for every `active`
-row: push `pending_push` (failures → `error`); check
+First, deal with every `deprecated` or `tombstoned` row that is still
+linked to AGOL (the safety net for a removal that could not happen when
+the status changed): a tombstoned dataset's layer is deleted; a
+deprecated dataset's layer is deleted if nothing uses it, otherwise
+kept and marked Deprecated until the next removal review.
+
+**Removal reviews.** On 1 April and 1 October, every deprecated layer
+that was kept comes up in the report under "Deprecated layers still on
+AGOL: delete or snooze", with the web maps that use it and its request
+count. It stays in every report until you do one of the two:
+
+```bash
+y2y agol-sync unpublish ds_01OLD     # delete the layer from AGOL
+y2y snooze ds_01OLD                  # keep it until the next review
+```
+
+Then, for every `active` row: push `pending_push` (failures → `error`); check
 `clean` rows for AGOL-side drift (item `modified` > `last_synced_at`) and
 flag drifted ones `pending_pull`; retry `error` rows once; skip
 `unpublished` / `pending_pull` / `conflict`. Writes
@@ -557,7 +587,8 @@ the catalogue or on AGOL. It lists:
 - layers in the group that the catalogue does not track, split into
   those hosted by Y2Y and those from outside providers;
 - layers published by the pipeline that no catalogue dataset links to;
-- layers of deprecated or tombstoned datasets;
+- layers of deprecated or tombstoned datasets (not those kept for a
+  removal review);
 - a count of items that are not layers (web maps, apps, dashboards).
 
 If the group can't be read, the report says the audit did not run and
@@ -631,7 +662,23 @@ y2y agol-sync adopt ds_01ABC
 
 ---
 
-## 12. AGOL: unpublish
+## 12. AGOL: usage and unpublish
+
+```
+y2y agol-sync usage DATASET_ID
+```
+
+Show whether a dataset's AGOL layer is still being used: the web maps
+and scenes in the organisation that contain it, and the number of
+requests it received in the last six months. Read-only. Sign in as an
+administrator, or only the maps shared with you are scanned. This is
+the check that decides, when a dataset is deprecated, whether its layer
+is deleted or kept.
+
+```bash
+y2y agol-sync usage ds_01ABC
+```
+
 
 ```
 y2y agol-sync unpublish [--actor TEXT] [--yes] DATASET_ID
@@ -642,8 +689,10 @@ Permanently delete the AGOL service + any linked source item, then clear
 `sync_status='unpublished'`. The catalogue row keeps its status; an
 `active` row can be re-pushed. Confirmation-prompted unless `--yes`.
 
-Use this to take an **active** dataset off AGOL. Deprecating or
-tombstoning a dataset does the same removal automatically.
+Use this to take an **active** dataset off AGOL, or to delete the
+layer of a deprecated dataset that was kept because it was still in
+use. Tombstoning a dataset does the same removal automatically, and so
+does deprecating one whose layer nothing uses.
 
 If AGOL refuses to delete the layer (delete protection, a dependent
 hosted view, a network error), the command fails, the link is **kept**
@@ -722,7 +771,9 @@ conflict ──pull --reject───────────> clean (via pendin
 error ──reconcile retry ok─────────> clean
 any-with-item ──unpublish──────────> unpublished
 any-with-item ──unpublish refused──> error (link kept)
-any-with-item ──deprecate/tombstone─> unpublished (layer removed)
+any-with-item ──tombstone──────────> unpublished (layer removed)
+any-with-item ──deprecate, unused──> unpublished (layer removed)
+any-with-item ──deprecate, in use──> unchanged (layer kept, Deprecated)
 ```
 
 ### `agol_format` values

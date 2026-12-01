@@ -573,12 +573,31 @@ def snooze(
 
     Catalogue only: nothing is sent to ArcGIS Online and the row is not
     marked for a push. Logged as an ``update`` on ``next_update_due``.
+
+    A deprecated dataset has no update reminders, but if its layer is
+    being kept on AGOL (still in use, marked Deprecated) it has a
+    removal review. Snoozing such a dataset moves that review to the
+    next review date instead (``agol_removal_review_date``); ``until``
+    is not accepted there.
     """
     target = _require_row(db_path, dataset_id)
+    from . import agol_sync
+    if agol_sync.is_kept_deprecated(target):
+        if until is not None and str(until).strip():
+            raise LifecycleError(
+                "--until cannot be used for a deprecated layer kept on "
+                "AGOL: its removal review always moves to the next review "
+                "date (1 April or 1 October)"
+            )
+        agol_sync.snooze_removal_review(
+            db_path, dataset_id, actor=actor, reason=reason, today=today,
+        )
+        return _require_row(db_path, dataset_id)
     if target.get("status") != "active":
         raise LifecycleError(
             f"dataset_id {dataset_id!r} is {target.get('status')}; only an "
-            f"active dataset has update reminders"
+            f"active dataset has update reminders, and it has no layer "
+            f"kept on AGOL for a removal review"
         )
     frequency = target.get("update_frequency")
     if not update_tracking.has_schedule(frequency):
