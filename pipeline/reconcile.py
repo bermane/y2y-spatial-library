@@ -37,7 +37,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from . import agol_vtpk, inventory_manager, update_tracking, utils
+from . import agol_vtpk, external, inventory_manager, update_tracking, utils
 from .validators import validate_all
 
 _SPATIAL_SUFFIXES: tuple[str, ...] = (".gpkg", ".tif", ".tiff")
@@ -144,7 +144,12 @@ def reconcile(
         status = row.get("status")
 
         if not fp:
-            schema_violations.append(Finding(did, "—", "inventory row has empty file_path"))
+            # An external reference layer has no library file to check;
+            # `y2y agol-sync reconcile` checks its service instead.
+            if not external.is_external(row):
+                schema_violations.append(
+                    Finding(did, "—", "inventory row has empty file_path")
+                )
             continue
 
         full_path = library_root / fp
