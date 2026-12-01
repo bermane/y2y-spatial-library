@@ -367,10 +367,8 @@ organization until you remove it in step 6.
    restyle a layer in Map Viewer and save it; later pushes keep your change.
    To put a layer back on the default style, run
    `y2y agol-sync restyle <dataset_id>` (it asks first, and saves the style it
-   replaces into `reports\`). After a restyle, the next
-   `y2y agol-sync reconcile` flags that layer as changed on ArcGIS Online.
-   Run `y2y agol-sync pull <dataset_id>` once to accept the change and clear
-   the flag.
+   replaces into `reports\`). A restyle does not make the next
+   `y2y agol-sync reconcile` flag the layer as changed on ArcGIS Online.
 
    If the badge is missing, see the Authoritative note in §4.
 
