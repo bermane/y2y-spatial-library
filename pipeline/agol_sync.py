@@ -672,6 +672,12 @@ _VALID_TARGET_FORMAT: dict[str, set[str]] = {
     "imagery-layer":      {"geotiff"},
 }
 
+# An external reference layer (pipeline/external.py) is a Y2Y-owned
+# item that points at another organisation's service. It has no
+# library file, so it is not in the table above and takes its own
+# short path through push().
+_EXTERNAL_TARGET = "external-layer"
+
 
 def push(
     db_path: Path,
@@ -745,18 +751,32 @@ def push(
         )
 
     target = target_override or row.get("agol_format")
-    if target not in _VALID_TARGET_FORMAT:
+    # A dataset is an external layer or it is not; --target cannot turn
+    # one into the other.
+    is_external = row.get("agol_format") == _EXTERNAL_TARGET
+    if is_external != (target == _EXTERNAL_TARGET):
         raise AgolError(
-            f"unknown agol_format {target!r} on {dataset_id!r}. "
-            f"Expected one of: {sorted(_VALID_TARGET_FORMAT)}"
+            f"{dataset_id!r} is {'an' if is_external else 'not an'} external "
+            f"layer; its publish target cannot be overridden to {target!r}."
         )
-    source_format = row.get("library_format")
-    allowed_formats = _VALID_TARGET_FORMAT[target]
-    if source_format not in allowed_formats:
-        raise AgolError(
-            f"agol_format {target!r} is not valid for format "
-            f"{source_format!r} (allowed: {sorted(allowed_formats)})."
-        )
+    if is_external:
+        if not row.get("source_url"):
+            raise AgolError(
+                f"external layer {dataset_id!r} has no source_url"
+            )
+    else:
+        if target not in _VALID_TARGET_FORMAT:
+            raise AgolError(
+                f"unknown agol_format {target!r} on {dataset_id!r}. "
+                f"Expected one of: {sorted(_VALID_TARGET_FORMAT)}"
+            )
+        source_format = row.get("library_format")
+        allowed_formats = _VALID_TARGET_FORMAT[target]
+        if source_format not in allowed_formats:
+            raise AgolError(
+                f"agol_format {target!r} is not valid for format "
+                f"{source_format!r} (allowed: {sorted(allowed_formats)})."
+            )
 
     # ----- compute the AGOL-side payload -------------------------------
     properties = compute_item_properties(row)
@@ -783,7 +803,7 @@ def push(
     source_folder_obj: Any = source_folder
     if not dry_run:
         folder_obj = _ensure_folder(gis, folder) or folder
-        if target != "imagery-layer":
+        if target not in ("imagery-layer", _EXTERNAL_TARGET):
             source_folder_obj = _ensure_folder(gis, source_folder) or source_folder
 
     # ----- dry-run short-circuit ---------------------------------------
@@ -809,8 +829,10 @@ def push(
     from . import agol_thumbnails
 
     try:
-        thumb_path = agol_thumbnails.generate_thumbnail(
-            row, library_root, cache_dir,
+        # No library file to draw an external layer from; its item keeps
+        # whatever thumbnail it has on AGOL.
+        thumb_path = None if is_external else (
+            agol_thumbnails.generate_thumbnail(row, library_root, cache_dir)
         )
     except agol_thumbnails.ThumbnailError as exc:
         # Continue without a thumbnail rather than failing the push;
@@ -829,7 +851,18 @@ def push(
     # AGOL-missing-out-of-band is also handled here: if the item is
     # gone, we clear the catalogue link silently and create fresh.
     existing_item_id_before = row.get("agol_item_id")
-    if existing_item_id_before:
+    if existing_item_id_before and is_external:
+        # An external layer never changes target, so only the
+        # deleted-out-of-band case applies: clear the link and create
+        # the item again.
+        if gis.content.get(existing_item_id_before) is None:
+            _record_warning(properties, (
+                f"agol_item_id {existing_item_id_before!r} no longer exists "
+                f"on AGOL (deleted out-of-band). Creating the item again."
+            ))
+            row = dict(row)
+            row["agol_item_id"] = None
+    elif existing_item_id_before:
         switch_result = _handle_target_switch(
             gis=gis,
             dataset_id=dataset_id,
@@ -846,13 +879,28 @@ def push(
             row["agol_item_id"] = None
 
     # ----- per-target publish path -------------------------------------
-    source_path = library_root / row["file_path"]
-    if not source_path.exists():
+    source_path = (
+        None if is_external else library_root / row["file_path"]
+    )
+    if source_path is not None and not source_path.exists():
         raise AgolError(
             f"source file missing for {dataset_id!r}: {source_path}"
         )
 
-    if target == "feature-layer":
+    if is_external:
+        from . import external
+        try:
+            item = external.publish(
+                gis=gis, row=row,
+                item_properties=_strip_internal(properties),
+                folder=folder, folder_obj=folder_obj,
+                existing_item_id=row.get("agol_item_id"),
+            )
+        except external.ExternalError as exc:
+            raise AgolError(
+                f"could not publish external layer {dataset_id!r}: {exc}"
+            ) from exc
+    elif target == "feature-layer":
         item = _publish_feature_layer(
             gis=gis, source_path=source_path,
             properties=properties,
@@ -906,7 +954,8 @@ def push(
     # A newly published layer gets the standard default style (see
     # agol_symbology). Later pushes never read or rewrite the style,
     # so anything customised by hand on AGOL sticks. Never raises.
-    if not row.get("agol_item_id"):
+    # An external layer keeps the provider's own style.
+    if not row.get("agol_item_id") and not is_external:
         from . import agol_symbology
         agol_symbology.apply_default_style(
             item=item, row=row, target=target,
@@ -4166,6 +4215,15 @@ class ReconcileOutcome(NamedTuple):
     note: str
 
 
+class ExternalUnreachable(NamedTuple):
+    """An active external layer whose provider service did not answer."""
+
+    dataset_id: str
+    title: str
+    source_url: str
+    reason: str
+
+
 class ReconcileReport(NamedTuple):
     """Aggregate outcome of a single ``reconcile_bidirectional`` run."""
 
@@ -4176,6 +4234,8 @@ class ReconcileReport(NamedTuple):
     # Two-way check against the Conservation Atlas group (read-only).
     # A ``pipeline.agol_group_audit.GroupAudit``; see that module.
     group_audit: Any = None
+    # Active external layers whose provider service did not answer.
+    external_unreachable: tuple[ExternalUnreachable, ...] = ()
 
 
 def _agol_modified_iso(item: Any) -> str | None:
@@ -4564,6 +4624,13 @@ def reconcile_bidirectional(
             note=f"sync_status={status!r} not reconcile's territory",
         ))
 
+    # --- external layers: is the provider's service still there? ------
+    # Read-only and reported only: the reconcile never unpublishes or
+    # repoints a layer because its provider went quiet.
+    external_unreachable = _check_external_services(
+        inventory_manager.load_inventory(db_path),
+    )
+
     # --- group audit (read-only; never blocks the reconcile) ----------
     try:
         group_audit = agol_group_audit.audit_group(db_path, gis, config)
@@ -4585,6 +4652,7 @@ def reconcile_bidirectional(
         buckets=buckets,
         dry_run=dry_run,
         group_audit=group_audit,
+        external_unreachable=external_unreachable,
     )
 
     return ReconcileReport(
@@ -4593,7 +4661,33 @@ def reconcile_bidirectional(
         outcomes=outcomes,
         counts_by_bucket=buckets,
         group_audit=group_audit,
+        external_unreachable=external_unreachable,
     )
+
+
+def _check_external_services(
+    rows: list[dict[str, Any]],
+) -> tuple[ExternalUnreachable, ...]:
+    """Ask each active external layer's provider service if it is alive."""
+    from . import external
+
+    unreachable: list[ExternalUnreachable] = []
+    for row in rows:
+        if row.get("status") != "active" or not external.is_external(row):
+            continue
+        source_url = str(row.get("source_url") or "")
+        try:
+            reason = external.check_alive(source_url)
+        except Exception as exc:  # noqa: BLE001 - a check must never raise
+            reason = f"{exc.__class__.__name__}: {exc}"
+        if reason:
+            unreachable.append(ExternalUnreachable(
+                dataset_id=str(row.get("dataset_id") or ""),
+                title=str(row.get("title") or ""),
+                source_url=source_url,
+                reason=reason,
+            ))
+    return tuple(unreachable)
 
 
 # Bucket ordering for the report (most-action-required first).
@@ -4648,6 +4742,7 @@ def _write_agol_reconcile_report(
     buckets: dict[str, int],
     dry_run: bool,
     group_audit: Any = None,
+    external_unreachable: tuple[ExternalUnreachable, ...] = (),
 ) -> None:
     """Render the bidirectional-reconcile outcome to markdown."""
     mode = "dry-run" if dry_run else "applied"
@@ -4684,6 +4779,25 @@ def _write_agol_reconcile_report(
             lines.append(
                 f"- `{o.dataset_id}` {o.title!r} — "
                 f"{o.sync_status_before} → {o.sync_status_after}: {o.note}"
+            )
+        lines.append("")
+
+    if external_unreachable:
+        lines.extend([
+            "## External services not responding",
+            "",
+            "These external layers point at another organisation's service "
+            "that did not answer. The layer will not draw on ArcGIS Online "
+            "while the service is down. Try the address in a browser. If "
+            "the provider moved the service, set the new address with "
+            "`y2y update <id> --set source_url=...`; if it is gone for "
+            "good, deprecate the dataset.",
+            "",
+        ])
+        for entry in external_unreachable:
+            lines.append(
+                f"- `{entry.dataset_id}` {entry.title!r} — "
+                f"{entry.source_url} — {entry.reason}"
             )
         lines.append("")
 

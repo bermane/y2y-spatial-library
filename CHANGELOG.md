@@ -18,6 +18,28 @@ version that is installed.
 - New catalogue column `agol_removal_review_date`. A catalogue created
   before this release needs migration 014
   (`pipeline/migrations/014_agol_removal_review_date.py`).
+- New: external reference layers. `y2y add-external <url>` adds a layer
+  that another organisation hosts (for example a provincial map service)
+  to the review sheet. After `y2y ingest --approve` it has a catalogue row
+  and a Y2Y-owned ArcGIS Online item with our own title, tags, category
+  and terms of use. The data is not downloaded and keeps streaming from
+  the provider, so it uses no ArcGIS Online storage credits. Only public
+  services are supported.
+- Several external layers can be added at once: save their addresses,
+  one per line, in `queue\incoming\external_layers.txt` and run
+  `y2y ingest`.
+- External layers have `agol_format` = `external-layer`, a `source_url`
+  and no library file. Every other field works as for a file dataset,
+  including the ArcGIS Online metadata, `update_frequency`, `y2y snooze`
+  and the deprecation rules. `y2y refresh` on an external layer checks
+  the provider's service and moves a due update date on. `y2y update`
+  can change their `category`, `subcategory` and `source_url`. `y2y agol-sync reconcile` lists external
+  services that no longer answer, and the group audit points out a
+  provider's own item that is still in the group next to ours.
+- An existing catalogue needs migration 015 once
+  (`python pipeline/migrations/015_external_layers.py --db <path to
+  inventory.db>`, with OneDrive sync paused). It rebuilds the `datasets`
+  table; every row keeps every value. A new catalogue needs nothing.
 - The review sheet (`pending.xlsx`) has a new grey `source_size_mb` column,
   filled at scan with the size of the source file, to help the steward
   choose `agol_format`. It is not stored in the catalogue.

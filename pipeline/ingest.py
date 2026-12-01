@@ -42,7 +42,7 @@ import yaml
 from pyproj import Transformer
 
 from . import (
-    agol_vtpk, inventory_manager, pending_sheet, source_formats,
+    agol_vtpk, external, inventory_manager, pending_sheet, source_formats,
     steward_fields, taxonomy, transformations, update_tracking, utils,
 )
 from .source_formats import (
@@ -68,6 +68,9 @@ class ScanResult(NamedTuple):
     # successful-moves from leftovers in the queue (unmatched /
     # ambiguous / invalid). See pipeline/agol_vtpk.py.
     vtpk_results: tuple["agol_vtpk.IngestVtpkResult", ...] = ()
+    # Addresses read from queue/incoming/external_layers.txt (see
+    # pipeline/external.py). None when the folder holds no such file.
+    external_results: "external.UrlListResult | None" = None
 
 
 class VtpkReminder(NamedTuple):
@@ -270,11 +273,24 @@ def scan(
                 )
             )
 
+    # --- external reference layers ---
+    # A list of service addresses saved as external_layers.txt. Each one
+    # becomes a row in pending.xlsx with no file. This is the only step
+    # of the scan that uses the network, and only when the file exists.
+    external_results: external.UrlListResult | None = None
+    if db_path is not None:
+        url_list = external.find_url_list(incoming_dir)
+        if url_list is not None:
+            external_results = external.add_from_file(
+                url_list, processing_dir, db_path,
+            )
+
     return ScanResult(
         pending_path=pending_path,
         accepted=accepted,
         rejected=rejected,
         vtpk_results=tuple(vtpk_results),
+        external_results=external_results,
     )
 
 
@@ -327,6 +343,34 @@ def approve(
         if not _is_ready(row):
             next_pending.append(row)
             skipped += 1
+            continue
+
+        # External reference layers have no file to transform: validate
+        # the steward's fields and write the catalogue row.
+        if external.is_external(row):
+            ext_errors = external.validate_declarations(row)
+            if ext_errors:
+                row[pending_sheet.READY_COLUMN] = False
+                row[pending_sheet.ERROR_COLUMN] = "; ".join(ext_errors)
+                next_pending.append(row)
+                failed += 1
+                continue
+            try:
+                external.promote(row, db_path, actor=actor)
+            except Exception as exc:
+                row[pending_sheet.READY_COLUMN] = False
+                row[pending_sheet.ERROR_COLUMN] = f"promotion failed: {exc}"
+                next_pending.append(row)
+                failed += 1
+                continue
+            promoted += 1
+            if auto_push:
+                from . import agol_sync
+                agol_sync.try_auto_push(
+                    db_path, str(row["dataset_id"]),
+                    library_root=library_root, actor=actor,
+                    trigger="ingest-approve",
+                )
             continue
 
         # Pre-validate steward declarations before doing any expensive transformation.
@@ -766,6 +810,14 @@ def _validate_declarations(row: dict[str, Any], processing_dir: Path) -> list[st
     did = row.get("dataset_id")
     if not (isinstance(did, str) and did.startswith("ds_") and len(did) >= 15):
         return ["dataset_id is malformed (locked column was edited or row is corrupt)"]
+
+    # A row with a source_url was added by `y2y add-external`. It only
+    # reaches this file-based check when its agol_format was changed.
+    if row.get("source_url") is not None and str(row["source_url"]).strip():
+        return [
+            "this row is an external layer (it has a source_url), so its "
+            f"agol_format must stay '{external.EXTERNAL_FORMAT}'"
+        ]
 
     src_name = row.get("source_filename")
     if not src_name:

@@ -110,6 +110,14 @@ FIELD_NOTES: dict[str, str] = {
         "not a hard rule: it depends on the layer. Feature storage costs "
         "far more ArcGIS Online credits than tile storage."
     ),
+    "external layers": (
+        "A row added with y2y add-external has agol_format external-layer "
+        "and a source_url. The data stays on the provider's server, so "
+        "target_filename, the source_* file columns and the library "
+        "columns stay empty. Do not change agol_format or source_url on "
+        "such a row. Put the provider's licence in terms_of_use and their "
+        "credit line in acknowledgements. authoritative is pre-filled yes."
+    ),
     "source_size_mb": (
         "The size of the source file in MB, to help choose agol_format. "
         "Shown in this review sheet only."

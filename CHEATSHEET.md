@@ -23,6 +23,15 @@ y2y agol-sync status                                  # clean = published; unpub
 ```
 Sheet colours: **blue** = you fill, goes to ArcGIS Online · **orange** = you fill, stays in the catalogue · **grey / mauve** = don't touch (lighter shade = optional; see the `legend` tab). `tags`: separate with `;`, or enter `NA` for none. `category` must be one of the 10 exact names (reference §2). Rasters need `classification`: `continuous` or `categorical`. `update_frequency`: `quarterly`, `biannually` or `annually`, or leave `NA` if no updates are expected.
 
+### Add a layer another organisation hosts  ·  no download, no storage credits
+```powershell
+y2y add-external "https://.../MapServer/8"            # the service URL from the provider's item page → pending.xlsx
+start "$env:Y2Y_ROOT\queue\processing\pending.xlsx"  # fill fields, set ready=TRUE, close Excel
+y2y ingest --approve                                  # catalogue row + our own AGOL item pointing at their service
+```
+Or save the URLs, one per line, in `queue\incoming\external_layers.txt` and run `y2y ingest`: each one becomes a row in pending.xlsx.
+Put the provider's licence in `terms_of_use`. Leave `agol_format` (`external-layer`), `source_url` and `target_filename` alone. All other fields work as for a file, including `update_frequency`. Change its category later with `y2y update <id> --set category="…"`. When it is due for an update, check the provider's layer, then `y2y refresh <id>`.
+
 ### Edit / move / remove
 ```powershell
 y2y update <id> --set summary="…" --set tags="a;b;c"   # change metadata fields
@@ -62,7 +71,7 @@ y2y agol-sync unpublish <id>       # take an active dataset off AGOL; keep row
 ---
 
 **`sync_status`:** `unpublished` → `clean` ⇄ `pending_push` / `pending_pull` → `conflict` / `error`
-**`agol_format`:** `feature-layer` (vector) · `imagery-layer` (raster) · `vector-tile-layer` (vector + VTPK)
+**`agol_format`:** `feature-layer` (vector) · `imagery-layer` (raster) · `vector-tile-layer` (vector + VTPK) · `external-layer` (another organisation's service, set by `y2y add-external`)
 **Which one:** `feature-layer` if staff query, filter, edit or download it. Consider `vector-tile-layer` for backdrops, or large layers (around 100 MB and up, see `source_size_mb`; a guide, not a rule) that are mostly viewed. Tiles cost far fewer credits to store.
 **Auto-sync:** edits & approvals publish to AGOL straight away when logged in. Tombstoning deletes the layer from AGOL (asks first). Deprecating deletes it only if nothing uses it; otherwise it stays, marked Deprecated, until the 1 April / 1 October review (delete with `agol-sync unpublish`, or `y2y snooze`).
 **Weekly:** `y2y reconcile`, then `y2y agol-sync reconcile`. Keep a copy of `inventory\inventory.db` outside OneDrive.
