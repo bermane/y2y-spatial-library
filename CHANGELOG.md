@@ -11,6 +11,10 @@ version that is installed.
   choose `agol_format`. It is not stored in the catalogue.
 - Documented how to choose between `feature-layer` and `vector-tile-layer`,
   with the ArcGIS Online credit cost of each.
+- Updates now install the latest release only. `scripts/update_windows.ps1`
+  and `scripts/setup_windows.ps1` fetch the release tags and switch the code
+  to the newest `vX.Y.Z`, instead of pulling whatever is on `main`.
+  `update_windows.ps1 -Version vX.Y.Z` goes back to an earlier release.
 
 ## 0.9.0 - 2026-11-24
 

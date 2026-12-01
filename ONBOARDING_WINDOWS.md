@@ -100,7 +100,9 @@ no administrator rights.
 > powershell -ExecutionPolicy Bypass -File .\scripts\setup_windows.ps1
 ```
 
-This creates an isolated environment (`.venv`) and installs everything, at the
+It first switches the code to the **latest release** (the newest `vX.Y.Z` tag
+on GitHub), so you never install work in progress. It then creates an isolated
+environment (`.venv`) and installs everything, at the
 tested package versions pinned in `constraints-windows.txt`. It then runs smoke
 tests — you should see `OK: all core imports succeeded` — and the full test
 suite, which takes a couple of minutes, uses temporary folders only, and never
@@ -366,30 +368,37 @@ organization until you remove it in step 6.
 
 ## 6. Getting updates from Ethan
 
-Ethan pushes code updates to GitHub; you pull them. Your **data is never
-touched** by an update (it lives outside git).
+Ethan publishes each update as a numbered **release** on GitHub (`v0.9.1`,
+`v0.9.2`, ...) and tells you when one is out. You only ever install releases:
+work that is on GitHub but not yet released is never installed. Your **data is
+never touched** by an update (it lives outside git).
 
-- **Get the new code:** GitHub Desktop → **Fetch/Pull origin** (one click), or:
-  ```powershell
-  > git pull
-  ```
-- **Reconcile dependencies** (safe to run every time; only does work when a
-  release changed dependencies):
+- **Install the latest release.** From inside `C:\Y2Y\y2y-spatial-library`,
+  with OneDrive sync paused and no `y2y` command running:
   ```powershell
   > powershell -ExecutionPolicy Bypass -File .\scripts\update_windows.ps1
   ```
+  The script fetches the releases, switches the code to the newest one,
+  updates the dependencies if that release changed them, and prints the
+  version now installed. Running it when there is nothing new is harmless.
 
-Because the pipeline is installed in "editable" mode, a pull usually makes the
-new code live immediately — the script just covers the occasional case where
-dependencies changed.
+- **Do not use `git pull` or GitHub Desktop's Fetch/Pull to update.** They
+  would bring in unreleased work. The script is the only update step. If git
+  or GitHub Desktop says `HEAD detached at v0.9.1`, that is expected: it means
+  the folder holds exactly that release.
+
+- **Go back to an earlier release** (only if Ethan asks):
+  ```powershell
+  > powershell -ExecutionPolicy Bypass -File .\scripts\update_windows.ps1 -Version v0.9.0
+  ```
 
 - **Check which version you are on** (do this after every update, and quote it
   when you report a problem to Ethan):
   ```powershell
   > y2y --version
   ```
-  It should match the newest entry in `CHANGELOG.md`, which also lists what
-  changed in each release.
+  It should match the release the update script reported and the newest entry
+  in `CHANGELOG.md`, which also lists what changed in each release.
 
 ---
 
