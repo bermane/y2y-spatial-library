@@ -498,6 +498,8 @@ def test_migration_adds_columns_to_pre_013_catalogue(
     with closing(sqlite3.connect(db_path)) as conn:
         conn.execute("ALTER TABLE datasets DROP COLUMN update_frequency")
         conn.execute("ALTER TABLE datasets DROP COLUMN next_update_due")
+        # A catalogue from before 013 does not record it either.
+        conn.execute("DELETE FROM schema_migrations WHERE version = '013'")
         conn.commit()
 
     assert m013.run(db_path=db_path) == 0
@@ -515,6 +517,11 @@ def test_migration_adds_columns_to_pre_013_catalogue(
 def test_migration_on_fresh_catalogue_and_twice(tmp_path) -> None:
     db_path = tmp_path / "inventory.db"
     _db.get_connection(db_path).close()
+    # A new catalogue is stamped with every migration; take 013's stamp
+    # off to stand for one made by a release that had the columns only.
+    with closing(sqlite3.connect(db_path)) as conn:
+        conn.execute("DELETE FROM schema_migrations WHERE version = '013'")
+        conn.commit()
     assert m013.run(db_path=db_path) == 0
     assert "013" in _versions(db_path)
     assert m013.run(db_path=db_path) == 1

@@ -6,6 +6,14 @@ version that is installed.
 
 ## Unreleased
 
+- Catalogue migrations are now automatic. `scripts/update_windows.ps1` brings
+  the catalogue up to date as its last step, and every `y2y` command checks it
+  when it starts. Pending migrations (011 onward) are applied in order, after
+  a copy of `inventory.db` is saved in the `backups` folder of the software
+  folder. A catalogue that is newer than the code is refused. No migration
+  script needs to be run by hand any more.
+- New `y2y migrate` applies pending migrations on request, and
+  `y2y migrate --status` lists what a catalogue has had.
 - Deprecating a dataset no longer always deletes its ArcGIS Online layer.
   The layer is deleted straight away only if no web map in the organisation
   uses it and it has had no requests in the last six months. Otherwise it
@@ -15,9 +23,8 @@ version that is installed.
   review. Tombstoning still deletes the layer at once.
 - New `y2y agol-sync usage <id>` lists the web maps that use a dataset's
   layer and its request count for the last six months.
-- New catalogue column `agol_removal_review_date`. A catalogue created
-  before this release needs migration 014
-  (`pipeline/migrations/014_agol_removal_review_date.py`).
+- New catalogue column `agol_removal_review_date`, added to an existing
+  catalogue by migration 014.
 - The review sheet (`pending.xlsx`) has a new grey `source_size_mb` column,
   filled at scan with the size of the source file, to help the steward
   choose `agol_format`. It is not stored in the catalogue.
@@ -46,9 +53,7 @@ version that is installed.
   YYYY-MM-DD` picks another date). `y2y refresh` on a dataset that was due does
   the same. Neither `snooze` nor a change of `update_frequency` sends anything
   to ArcGIS Online.
-- Migration 013 adds the two columns to an existing catalogue. A catalogue
-  created by an earlier release needs it once:
-  `python pipeline/migrations/013_update_tracking_columns.py --db <path to inventory.db>`.
+- Migration 013 adds the two columns to an existing catalogue.
 - Fixes from the 0.9.0 Windows test:
   - `y2y agol-sync restyle` now moves the dataset's sync time forward, so the
     next reconcile no longer flags the layer as changed on ArcGIS Online.
