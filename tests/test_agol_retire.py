@@ -367,6 +367,9 @@ def test_reconcile_dry_run_reports_removal_without_deleting(
     service_item.delete.assert_not_called()
     gis.content.get.assert_not_called()
     assert "would check whether AGOL item" in report.outcomes[0].note
+    # Not "skipped": the real run acts on these rows.
+    assert report.counts_by_bucket == {"would_remove": 1}
+    assert "Dry run: would be removed from AGOL" in report.report_path.read_text()
     fresh = inventory_manager.get_dataset(db, "ds_old")
     assert fresh["agol_item_id"] == "svc_ds_old"
     assert fresh["sync_status"] == "clean"

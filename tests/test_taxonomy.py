@@ -102,6 +102,19 @@ def test_guess_category_species() -> None:
     assert taxonomy.guess_category("grizzly_bear_habitat") == "Species"
 
 
+def test_guess_category_wildlife_alone_is_not_species() -> None:
+    """Species needs a subcategory and "wildlife" names no species, so
+    the guess goes to the category that has Wildlife in its name."""
+    cwm = "Connectivity & Wildlife Movement"
+    assert taxonomy.guess_category("wildlife_crossings_2024") == cwm
+    assert taxonomy.guess_category("Wildlife_Overpasses") == cwm
+    # A named species still wins and still gets its subcategory.
+    assert taxonomy.guess_category("grizzly_bear_wildlife_habitat") == "Species"
+    assert taxonomy.guess_subcategory(
+        "Species", "grizzly_bear_wildlife_habitat",
+    ) == "Grizzly Bear"
+
+
 def test_guess_category_climate() -> None:
     assert taxonomy.guess_category("climate_refugia_2050") == "Climate Change"
 
