@@ -77,6 +77,11 @@ def test_scan_pending_row_captures_source_metadata(project_tree, valid_gpkg_fact
     assert row["target_filename"] == "streams_2024.gpkg"
     assert row["library_format"] == "GeoPackage"
 
+    # Review-only size of the source, in MB, to help choose agol_format.
+    staged = project_tree["processing"] / row["dataset_id"] / "streams_2024.gpkg"
+    assert row["source_size_mb"] == round(staged.stat().st_size / (1024 * 1024), 2)
+    assert row["source_size_mb"] > 0
+
     # Intrinsic snapshot — empty until approve
     assert row["file_path"] is None
     assert row["checksum_sha256"] is None
@@ -108,6 +113,27 @@ def test_scan_proposes_canonical_target_for_shapefile(project_tree) -> None:
     assert row["source_crs"] == "EPSG:4326"
     assert row["target_filename"] == "roads_2024.gpkg"
     assert row["library_format"] == "GeoPackage"
+
+
+def test_scan_source_size_mb_sums_shapefile_parts(project_tree) -> None:
+    """A Shapefile's size is the sum of its parts, not the .shp alone."""
+    shp = project_tree["incoming"] / "roads_2024.shp"
+    points = [Point(x, y) for x in range(200) for y in range(200)]
+    gdf = gpd.GeoDataFrame(
+        {"id": range(len(points))}, geometry=points, crs="EPSG:4326",
+    )
+    gdf.to_file(shp, driver="ESRI Shapefile")
+
+    result = ingest.scan(project_tree["incoming"], project_tree["processing"], project_tree["rejected"])
+
+    row = pending_sheet.load_pending(result.pending_path)[0]
+    staging = project_tree["processing"] / row["dataset_id"]
+    parts = [p for p in staging.iterdir() if p.is_file()]
+    assert len(parts) > 1
+    total = sum(p.stat().st_size for p in parts)
+    shp_only = (staging / "roads_2024.shp").stat().st_size
+    assert row["source_size_mb"] == round(total / (1024 * 1024), 2)
+    assert row["source_size_mb"] > round(shp_only / (1024 * 1024), 2)
 
 
 def test_scan_moves_shapefile_bundle(project_tree) -> None:

@@ -607,6 +607,21 @@ def _reject_bundle_for(
     reason_path.write_text(yaml.safe_dump(payload, sort_keys=False))
 
 
+def _source_size_mb(primary_in_processing: Path, meta: SourceMetadata) -> float:
+    """Size on disk of the staged source, in MB (two decimals).
+
+    A Shapefile is several files, so its sidecars are added up. Every
+    other format counts the primary file only: raster sidecars such as
+    ``.ovr`` and a paired ``.vtpk`` are not the data itself.
+    """
+    if meta.source_format == "Shapefile":
+        members = shapefile_bundle(primary_in_processing)
+    else:
+        members = [primary_in_processing]
+    total = sum(member.stat().st_size for member in members)
+    return round(total / (1024 * 1024), 2)
+
+
 def _build_row(
     primary_in_processing: Path,
     meta: SourceMetadata,
@@ -648,6 +663,10 @@ def _build_row(
         "source_filename": meta.source_filename,
         "source_crs": meta.source_crs,
         "source_layer": meta.source_layer,
+        # Review-only: helps the steward choose agol_format.
+        pending_sheet.SOURCE_SIZE_MB_COLUMN: _source_size_mb(
+            primary_in_processing, meta,
+        ),
         # transform inputs
         pending_sheet.TARGET_FILENAME_COLUMN: target_filename,
         # intrinsic snapshot (computed at approve)
@@ -957,7 +976,7 @@ def _normalize_for_insert(row: dict[str, Any]) -> dict[str, Any]:
     Specifically:
 
     * Drop pending-only fields (``ready``, ``target_filename``,
-      ``_validation_error``).
+      ``source_size_mb``, ``_validation_error``).
     * Rename ``notes`` → ``internal_notes``.
     * Lowercase ``format`` and ``source_format`` to the schema's CHECK
       values.
@@ -968,6 +987,7 @@ def _normalize_for_insert(row: dict[str, Any]) -> dict[str, Any]:
 
     for k in (pending_sheet.READY_COLUMN,
               pending_sheet.TARGET_FILENAME_COLUMN,
+              pending_sheet.SOURCE_SIZE_MB_COLUMN,
               pending_sheet.ERROR_COLUMN):
         out.pop(k, None)
 

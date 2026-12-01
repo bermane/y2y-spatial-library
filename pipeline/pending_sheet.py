@@ -38,6 +38,12 @@ ERROR_COLUMN = "_validation_error"
 # the steward confirms (or overrides) before approval.
 TARGET_FILENAME_COLUMN = "target_filename"
 
+# Review-only column: the size of the source as it arrived, in MB, so
+# the steward can weigh ``agol_format`` (feature storage on ArcGIS
+# Online costs far more than tile storage). Filled at scan, dropped at
+# approve. The catalogue keeps ``size_bytes`` of the library file.
+SOURCE_SIZE_MB_COLUMN = "source_size_mb"
+
 
 # Columns are grouped by header colour, in the order the steward works
 # through a row (steward preference 2026-11-24):
@@ -86,13 +92,15 @@ COLUMNS: list[tuple[str, str]] = [
     #    dates, then the file as it arrived (source_*), then the file
     #    as stored in the library (library_*), then the technical
     #    snapshot. The source_* and date_added columns are filled at
-    #    scan; the rest at approve.
+    #    scan; the rest at approve. source_size_mb exists only in this
+    #    sheet.
     ("date_added", "system"),
     ("date_modified", "system"),
     ("source_filename", "system"),
     ("source_format", "system"),
     ("source_crs", "system"),
     ("source_layer", "system"),
+    (SOURCE_SIZE_MB_COLUMN, "system"),
     ("file_path", "system"),
     ("library_format", "system"),
     ("library_crs", "system"),
