@@ -101,6 +101,19 @@ FIELD_NOTES: dict[str, str] = {
         "it arrived. library_format and library_crs describe the file as "
         "stored in the library."
     ),
+    "agol_format": (
+        "Pre-filled: feature-layer for vectors, imagery-layer for rasters. "
+        "Keep feature-layer when staff need to query, filter, edit or "
+        "download the data. Consider vector-tile-layer for a backdrop or "
+        "context layer, or for a large vector that is mostly viewed. About "
+        "100 MB (see source_size_mb) is a good point to start weighing it, "
+        "not a hard rule: it depends on the layer. Feature storage costs "
+        "far more ArcGIS Online credits than tile storage."
+    ),
+    "source_size_mb": (
+        "The size of the source file in MB, to help choose agol_format. "
+        "Shown in this review sheet only."
+    ),
     "agol_item_id": (
         "Filled in automatically when the dataset is published to ArcGIS "
         "Online."
