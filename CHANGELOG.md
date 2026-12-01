@@ -6,6 +6,18 @@ version that is installed.
 
 ## Unreleased
 
+- Deprecating a dataset no longer always deletes its ArcGIS Online layer.
+  The layer is deleted straight away only if no web map in the organisation
+  uses it and it has had no requests in the last six months. Otherwise it
+  stays on ArcGIS Online with the Deprecated badge, and from the next removal
+  review (1 April or 1 October) the reconcile report asks the steward to
+  delete it (`y2y agol-sync unpublish <id>`) or snooze it to the following
+  review. Tombstoning still deletes the layer at once.
+- New `y2y agol-sync usage <id>` lists the web maps that use a dataset's
+  layer and its request count for the last six months.
+- New catalogue column `agol_removal_review_date`. A catalogue created
+  before this release needs migration 014
+  (`pipeline/migrations/014_agol_removal_review_date.py`).
 - The review sheet (`pending.xlsx`) has a new grey `source_size_mb` column,
   filled at scan with the size of the source file, to help the steward
   choose `agol_format`. It is not stored in the catalogue.

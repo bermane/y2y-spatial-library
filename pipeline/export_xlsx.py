@@ -84,6 +84,7 @@ _INVENTORY_LAYOUT: list[tuple[str, str]] = [
     ("agol_published_at", "agol_state"),
     ("last_synced_at", "agol_state"),
     ("sync_status", "agol_state"),
+    ("agol_removal_review_date", "agol_state"),
 ]
 _INVENTORY_COLUMN_NAMES: list[str] = [c for c, _ in _INVENTORY_LAYOUT]
 

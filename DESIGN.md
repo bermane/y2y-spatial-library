@@ -290,7 +290,7 @@ land in inventory only after a successful approve.
 | Value         | File on disk? | Meaning                                                                  |
 | ------------- | ------------- | ------------------------------------------------------------------------ |
 | `active`      | present       | Normal state. Reconciliation applies drift checks.                       |
-| `deprecated`  | present       | Superseded or retired from use. The file and the row are kept, and file reconciliation still applies, but the dataset is **not on AGOL**: deprecating a published dataset removes its AGOL item(s), and a deprecated dataset is never pushed (§15, "Retired datasets leave AGOL"). Setting it back to `active` publishes it again as a new item. |
+| `deprecated`  | present       | Superseded or retired from use. The file and the row are kept, and file reconciliation still applies, and the dataset is never pushed. Deprecating a published dataset deletes its AGOL item(s) if nothing uses the layer; a layer that is still in use stays on AGOL, marked Deprecated, until a removal review (§15, "Retired datasets leave AGOL"). Setting it back to `active` publishes it again: as a new item if the layer was deleted, on the same item if it was kept. |
 | `tombstoned`  | absent        | Dataset has been removed. Row is retained as an audit record; `dataset_id` stays reserved. Reconciliation expects the file to be absent and flags it as a violation if it reappears. Its AGOL item(s) are removed too (§15). |
 
 #### Extrinsic metadata — Dublin Core+ (required for every dataset)
@@ -1220,6 +1220,7 @@ org and keeps catalogue ↔ AGOL state reconciled bidirectionally.
 | `last_synced_at`      | NULL           | Timestamp of the last successful catalogue ↔ AGOL sync. Drives drift detection.    |
 | `sync_status`         | `unpublished`  | One of `clean`, `pending_push`, `pending_pull`, `conflict`, `error`, `unpublished`. Schema CHECK. |
 | `agol_format`         | per-format     | Publish-target intent: `feature-layer` / `vector-tile-layer` / `imagery-layer`. Pre-filled at ingest from format; editable via `y2y update`. |
+| `agol_removal_review_date` | NULL      | ISO date (`YYYY-MM-DD`). Set only on a deprecated dataset whose layer is kept on AGOL because it is still in use: the removal review (1 April or 1 October) from which the reconcile report asks the steward to delete the layer or snooze. Cleared when the layer is deleted or the dataset is active again. Written by the sync only. Added by migration 014. |
 
 ### `sync_status` state machine
 
@@ -1240,8 +1241,10 @@ error ──(reconcile retry succeeds)─────────> clean
 error ──(reconcile retry fails)────────────> error
 any-with-item ──(unpublish)────────────────> unpublished
 any-with-item ──(unpublish, AGOL refuses)──> error   (link kept)
-any-with-item ──(status → deprecated / tombstoned,
+any-with-item ──(status → tombstoned, or → deprecated and not in use,
                  removed by auto-sync or reconcile)──> unpublished
+any-with-item ──(status → deprecated, still in use)──> unchanged
+                 (layer kept, marked Deprecated, review date set)
 ```
 
 The state machine lives in application code (`agol_sync.py`), not the
@@ -1264,7 +1267,11 @@ org's full content tree is never scanned. Consequences:
   everything outside that group is ignored.
 - **Deprecated and tombstoned rows** → never pushed, pulled or
   drift-checked. If one still has an `agol_item_id`, its AGOL item(s)
-  are removed (see "Retired datasets leave AGOL" below).
+  are removed, or, for a deprecated dataset whose layer is still in
+  use, kept and marked Deprecated until a removal review (see "Retired
+  datasets leave AGOL" below). That use check is the one place the
+  integration reads content outside the catalogue and the group: it
+  reads the organisation's web maps and changes none of them.
 
 Integration-created items are stamped with `typeKeywords` (`Y2Y`,
 `Y2Y:dataset_id:<id>`, `Y2Y:category:<category>`). The group audit
@@ -1458,52 +1465,94 @@ Catalogue mutations propagate to AGOL automatically:
   the changelog; the catalogue mutation always succeeds independent of
   AGOL state. The row stays `pending_push` for the next reconcile.
 - Only `active` rows are marked `pending_push`. For a row that has
-  just become `deprecated` or `tombstoned`, the hook removes its AGOL
-  item(s) instead (`agol_sync.try_auto_remove()`), under the same
-  swallow-and-audit contract.
+  just become `deprecated` or `tombstoned`, the hook retires its AGOL
+  item(s) instead (`agol_sync.try_auto_remove()`, see the next
+  section), under the same swallow-and-audit contract.
 
 Set `Y2Y_AGOL_AUTO_PUSH=false` to make all pushes and removals manual.
 
 ### Retired datasets leave AGOL
 
 A dataset whose `status` is `deprecated` or `tombstoned` does not
-belong on AGOL. One rule drives everything: a row is **due for
-removal** when its status is one of those two **and** it still has an
-`agol_item_id`. No extra `sync_status` value exists for this.
+belong on AGOL, but deleting a layer that people still use breaks
+their maps without warning. So a deprecated dataset's layer leaves
+AGOL at once only when nothing uses it; otherwise it stays, carrying
+AGOL's own **Deprecated** badge, until the steward decides at a
+removal review. No extra `sync_status` value exists for any of this:
+the row's `status`, `agol_item_id` and `agol_removal_review_date` are
+the whole signal.
 
+- **The use check** (`pipeline/agol_usage.py`, read-only). A layer is
+  in use when either is true:
+  - a Web Map or Web Scene in the organisation contains it (its item
+    ID or service URL appears in the map). The scan reads every map
+    the signed-in account can see, so the steward signs in as an
+    administrator, who sees all members' maps;
+  - it received any request in the last six months (the item's usage
+    statistics). This covers what the scan cannot see: maps owned
+    outside the organisation, ArcGIS Pro, scripts.
+
+  Anything that cannot be determined counts as in use. A layer is
+  deleted only when both signals were read in full and both were
+  empty. `y2y agol-sync usage <id>` runs the check on its own and
+  lists the maps.
 - **At the status change.** `y2y update <id> --set status=deprecated`
   and `y2y tombstone <id>` warn that the dataset is published and ask
   for confirmation (`--yes` skips it; answering no changes nothing).
-  With auto-sync on, the service and its linked source item are then
-  deleted through the same code as `unpublish`, the link is cleared
-  and `sync_status` becomes `unpublished`. With auto-sync off, only
-  the catalogue changes and the row stays due for removal.
-- **Safety net.** `y2y agol-sync reconcile` removes every row that is
-  still due for removal, so a removal that could not happen at the
-  status change (offline, expired sign-in, AGOL error) completes on
-  the next run. `--dry-run` lists what would be removed.
-  `y2y agol-sync status` lists the rows that are waiting.
+  With auto-sync on:
+  - **tombstone** deletes the service and its linked source item
+    through the same code as `unpublish`, whether or not the layer is
+    in use, because the library file is erased at the same moment;
+  - **deprecate** runs the use check. Not in use: deleted as above,
+    the link is cleared and `sync_status` becomes `unpublished`. In
+    use: the item is kept, its content status is set to `deprecated`
+    (which replaces an Authoritative badge), and
+    `agol_removal_review_date` is set to the next removal review.
+    Nothing else on the item or the row changes.
+
+  With auto-sync off, only the catalogue changes and the row waits for
+  the next reconcile.
+- **Removal reviews** fall on fixed dates, **1 April and 1 October**,
+  the biannual dates of the review calendar shared with update
+  tracking, so everything comes up together. From its review date a
+  kept layer is listed in every reconcile report under "Deprecated
+  layers still on AGOL: delete or snooze", with its current use, until
+  the steward does one of the two:
+  - **delete** it with `y2y agol-sync unpublish <id>`;
+  - **snooze** it to the next review date with `y2y snooze <id>`.
+
+  The pipeline never deletes a kept layer by itself.
+- **Safety net.** `y2y agol-sync reconcile` retires every retired row
+  that is still linked and not being kept, so a removal that could not
+  happen at the status change (offline, expired sign-in, AGOL error)
+  completes on the next run. `--dry-run` lists what would be checked
+  or removed. `y2y agol-sync status` lists the rows that are waiting
+  and the layers that are being kept.
 - **What is kept.** The catalogue row, the changelog (which records
   the old item ID) and, for a deprecated dataset, the library file and
   any `.vtpk` in `library/vtpk/`.
-- **What is lost.** Deletion is permanent (see "Unpublish"). Anything
-  that existed only on AGOL goes with the item: its item ID, styling
-  and pop-ups saved on the layer, usage statistics and comments. Edits
-  made on AGOL that were never pulled are discarded. Web maps and apps
-  that use the layer show it as broken; the pipeline does not look for
-  them (catalogue-centric scope), so the prompt states the consequence
-  and the steward checks on AGOL when in doubt.
+- **What is lost when a layer is deleted.** Deletion is permanent (see
+  "Unpublish"). Anything that existed only on AGOL goes with the item:
+  its item ID, styling and pop-ups saved on the layer, usage
+  statistics and comments. Edits made on AGOL that were never pulled
+  are discarded.
+- **What a kept layer costs.** It keeps using storage credits like any
+  other layer, which is why its deletion comes back for a decision
+  twice a year instead of being left open.
 - **Re-activating.** `y2y update <id> --set status=active` makes the
-  row an ordinary `active` + `unpublished` row, so auto-sync (or
-  `y2y agol-sync push <id>`) publishes it again as a **new** item with
-  a new ID.
+  row `active` again. If the layer was deleted, auto-sync (or
+  `y2y agol-sync push <id>`) publishes it as a **new** item with a new
+  ID. If the layer was kept, the next push updates the same item,
+  removes the Deprecated badge and clears the review date.
 
 ### Bidirectional reconcile
 
-`y2y agol-sync reconcile [--dry-run]` first removes the AGOL item(s)
-of every deprecated or tombstoned row that is still linked (report
-sections "Removed from AGOL" and "Removal from AGOL failed"), then
-iterates every active row:
+`y2y agol-sync reconcile [--dry-run]` first deals with every
+deprecated or tombstoned row that is still linked, as described above
+(report sections "Removed from AGOL", "Kept on AGOL marked Deprecated"
+and "Removal from AGOL failed"), and lists the kept layers whose
+removal review is due ("Deprecated layers still on AGOL: delete or
+snooze"). It then iterates every active row:
 
 - `pending_push` → push (failures → `error`).
 - `clean` → compare AGOL's `modified` timestamp to `last_synced_at`;
@@ -1536,7 +1585,9 @@ findings are appended to the reconcile report:
   whether the item carries terms of use.
 - **Pipeline-published layers with no catalogue dataset** — carries
   the `Y2Y` keywords but no row links to it.
-- **Layers of deprecated or tombstoned datasets** — still shared.
+- **Layers of deprecated or tombstoned datasets** — still shared. A
+  deprecated dataset's layer that is kept for a removal review is not
+  listed here; it counts as tracked.
 - **Items that are not layers** (web maps, apps, dashboards) — counted
   by type, not flagged.
 

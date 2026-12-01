@@ -199,6 +199,12 @@ CREATE TABLE IF NOT EXISTS datasets (
                                     'vector-tile-layer',
                                     'imagery-layer'
                                 )),
+    -- Set by the AGOL sync when a deprecated dataset's layer is kept on
+    -- AGOL (marked Deprecated) because it is still in use: the date
+    -- (ISO-8601, YYYY-MM-DD) from which the reconcile report asks the
+    -- steward to delete the layer or snooze the decision. NULL for
+    -- every other row. Added by migration 014. See DESIGN.md §15.
+    agol_removal_review_date TEXT,
 
     -- [spatial-specific] Intrinsic snapshot (drift detection) ------------
     -- Captured at promote-time from the canonical file. Reconcile compares
