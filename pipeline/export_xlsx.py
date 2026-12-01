@@ -54,6 +54,7 @@ _INVENTORY_LAYOUT: list[tuple[str, str]] = [
     ("data_steward", "local_required"),
     ("temporal_start", "local_optional"),
     ("temporal_end", "local_optional"),
+    ("update_frequency", "local_required"),
     ("internal_notes", "local_optional"),
     # grey: pipeline-filled, in the same order as pending.xlsx: dates,
     # the file as it arrived (source_*), the file as stored in the
@@ -79,6 +80,9 @@ _INVENTORY_LAYOUT: list[tuple[str, str]] = [
     ("raster_height", "system"),
     ("pixel_size_x", "system"),
     ("pixel_size_y", "system"),
+    # Review date worked out from update_frequency (see
+    # pipeline/update_tracking.py).
+    ("next_update_due", "system"),
     # mauve: written by the ArcGIS Online sync
     ("agol_item_id", "agol_state"),
     ("agol_published_at", "agol_state"),
@@ -143,6 +147,8 @@ def _display(name: str, value: Any) -> Any:
     """Render a catalogue value the way the steward reads it."""
     if name == "authoritative":
         return steward_fields.format_authoritative(value)
+    if name == "next_update_due":
+        return steward_fields.format_due_date(value)
     return value
 
 

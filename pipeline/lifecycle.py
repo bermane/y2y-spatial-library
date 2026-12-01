@@ -1,12 +1,13 @@
 """Post-ingest lifecycle operations on inventory rows.
 
-Four operations:
+Five operations:
 
 - ``update()``    Change non-locked fields on an existing row.
 - ``rename()``    Move a file within library/ and record the new path.
 - ``tombstone()`` Mark a row removed (status='tombstoned') and delete the file.
 - ``refresh()``   Re-stat a library file after an in-place edit and update
                   the inventory's intrinsic snapshot to match.
+- ``snooze()``    Move a dataset's update reminder to a later date.
 
 Each appends an entry to the changelog with the corresponding action
 (``update`` / ``rename`` / ``remove`` / ``refresh``). The first three
@@ -27,10 +28,11 @@ See DESIGN.md §7 (column roles) and ``schema.sql`` (valid actions).
 
 from __future__ import annotations
 
+from datetime import date
 from pathlib import Path
 from typing import Any
 
-from . import inventory_manager, steward_fields, taxonomy, utils
+from . import inventory_manager, steward_fields, taxonomy, update_tracking, utils
 from .validators import validate_all
 from .validators.naming import validate_naming
 
@@ -52,6 +54,14 @@ UPDATABLE_FIELDS: frozenset[str] = frozenset({
     # vector from feature-layer to vector-tile-layer). See DESIGN.md
     # §15.
     "agol_format",
+    # Update tracking (see pipeline/update_tracking.py).
+    "update_frequency",
+})
+
+# Fields that never reach ArcGIS Online. A change to these alone does
+# not mark the row for a push.
+_CATALOGUE_ONLY_FIELDS: frozenset[str] = frozenset({
+    "update_frequency", "next_update_due",
 })
 
 # Status values reachable via update(). Tombstoning is its own command
@@ -102,6 +112,15 @@ def _normalize_steward_fields(
                 out.get("temporal_start", target.get("temporal_start")),
                 out.get("temporal_end", target.get("temporal_end")),
             )
+        if "update_frequency" in out:
+            # A new frequency puts the dataset on that frequency's next
+            # review date; NA clears the date.
+            frequency = steward_fields.parse_update_frequency(
+                out["update_frequency"]
+            )
+            out["update_frequency"] = frequency
+            if frequency != target.get("update_frequency"):
+                out["next_update_due"] = update_tracking.next_due(frequency)
     except ValueError as exc:
         raise LifecycleError(str(exc)) from None
     return out
@@ -184,6 +203,10 @@ def update(
         path=str(target.get("file_path") or "—"),
         detail=detail,
     )
+
+    if set(actual_updates) - {"date_modified"} <= _CATALOGUE_ONLY_FIELDS:
+        # Nothing that ArcGIS Online shows has changed.
+        return _require_row(db_path, dataset_id)
 
     # AGOL auto-sync: mark dirty + best-effort push. Swallows AGOL
     # failures so the catalogue mutation never depends on AGOL state.
@@ -422,6 +445,7 @@ def refresh(
     dataset_id: str,
     actor: str,
     auto_push: bool = False,
+    advance_update_due: bool = False,
 ) -> dict[str, Any]:
     """Re-stat the canonical file in library/ and update the inventory snapshot.
 
@@ -434,6 +458,12 @@ def refresh(
     accept drift that breaks format/CRS/naming compliance.
 
     No-op when nothing has changed.
+
+    ``advance_update_due`` is set when the steward runs ``y2y refresh``
+    by hand: if the dataset was due for an update, the refresh counts as
+    that update and ``next_update_due`` moves to the next review date.
+    Reconcile's automatic refresh leaves it off, so a reminder is never
+    cleared without the steward.
     """
     target = _require_row(db_path, dataset_id)
     if target.get("status") == "tombstoned":
@@ -492,6 +522,10 @@ def refresh(
 
     update_payload = {field: new for field, _, new in diffs}
     update_payload["date_modified"] = utils.utc_now_iso()
+    if advance_update_due and update_tracking.is_due(target):
+        new_due = update_tracking.next_due(target.get("update_frequency"))
+        update_payload["next_update_due"] = new_due
+        diffs.append(("next_update_due", target.get("next_update_due"), new_due))
     inventory_manager.update_dataset(db_path, dataset_id, update_payload)
 
     detail = " | ".join(f"{f}: {old!r} → {new!r}" for f, old, new in diffs)
@@ -516,4 +550,83 @@ def refresh(
             library_root=library_root, actor=actor, trigger="refresh",
         )
 
+    return _require_row(db_path, dataset_id)
+
+
+# --- snooze -------------------------------------------------------------
+
+def snooze(
+    db_path: Path,
+    *,
+    dataset_id: str,
+    actor: str,
+    until: Any = None,
+    reason: str | None = None,
+    today: date | None = None,
+) -> dict[str, Any]:
+    """Move a dataset's update reminder to a later date.
+
+    For a dataset that came due but has nothing new to bring in yet.
+    Without ``until`` the reminder moves to the dataset's next review
+    date (see :data:`update_tracking.REVIEW_DATES`); with it, to that
+    date, which must be in the future.
+
+    Catalogue only: nothing is sent to ArcGIS Online and the row is not
+    marked for a push. Logged as an ``update`` on ``next_update_due``.
+    """
+    target = _require_row(db_path, dataset_id)
+    if target.get("status") != "active":
+        raise LifecycleError(
+            f"dataset_id {dataset_id!r} is {target.get('status')}; only an "
+            f"active dataset has update reminders"
+        )
+    frequency = target.get("update_frequency")
+    if not update_tracking.has_schedule(frequency):
+        raise LifecycleError(
+            f"dataset_id {dataset_id!r} has no update schedule "
+            f"(update_frequency is NA), so there is nothing to snooze. "
+            f"Set one with `y2y update {dataset_id} --set update_frequency=annually`."
+        )
+
+    today = today or update_tracking.today_utc()
+    if until is None or (isinstance(until, str) and not until.strip()):
+        new_due = update_tracking.next_due(frequency, after=today)
+    else:
+        try:
+            new_due = steward_fields.parse_due_date(until)
+        except ValueError as exc:
+            raise LifecycleError(str(exc)) from None
+        if new_due is None or update_tracking.from_stored(new_due) <= today:
+            raise LifecycleError(
+                f"--until must be a date after today ({today.isoformat()})"
+            )
+
+    old_due = target.get("next_update_due")
+    if old_due == new_due:
+        return target
+
+    now = utils.utc_now_iso()
+    inventory_manager.update_dataset(
+        db_path, dataset_id,
+        {"next_update_due": new_due, "date_modified": now},
+    )
+    detail = (
+        f"update reminder snoozed: next_update_due "
+        f"{steward_fields.format_due_date(old_due)!r} → "
+        f"{steward_fields.format_due_date(new_due)!r}"
+    )
+    if reason and reason.strip():
+        detail += f"; reason: {reason.strip()}"
+    inventory_manager.append_changelog(
+        db_path,
+        timestamp=now,
+        action="update",
+        dataset_id=dataset_id,
+        actor=actor,
+        path=str(target.get("file_path") or "—"),
+        detail=detail,
+        field_changed="next_update_due",
+        old_value=old_due,
+        new_value=new_due,
+    )
     return _require_row(db_path, dataset_id)

@@ -50,6 +50,8 @@ DATASETS_COLUMNS: tuple[str, ...] = (
     # extrinsic metadata
     "summary", "description", "tags", "terms_of_use",
     "acknowledgements", "data_steward", "internal_notes", "authoritative",
+    # update tracking
+    "update_frequency", "next_update_due",
     # lifecycle state
     "status", "date_added", "date_modified",
     # AGOL linkage
@@ -149,16 +151,24 @@ def get_dataset(db_path: Path, dataset_id: str) -> dict[str, Any] | None:
 # datasets — write API
 # ----------------------------------------------------------------------------
 
+_INSERT_DEFAULTS: dict[str, Any] = {
+    "authoritative": 1,
+    "update_frequency": "NA",
+}
+
+
 def _row_for_insert(row: dict[str, Any]) -> tuple[Any, ...]:
     """Pull the canonical column tuple out of a (possibly extra-keyed) dict.
 
     Missing keys → NULL. Unknown keys are silently dropped — callers
     sometimes hand us pending-sheet rows with extra columns.
-    ``authoritative`` is the exception: a row that doesn't say gets the
-    schema default (1 = yes), since the column is NOT NULL.
+    The NOT NULL columns with a schema default are the exception: a row
+    that doesn't say gets that default (``authoritative`` 1 = yes,
+    ``update_frequency`` ``NA`` = no update schedule).
     """
     return tuple(
-        1 if c == "authoritative" and row.get(c) is None else row.get(c)
+        _INSERT_DEFAULTS[c] if c in _INSERT_DEFAULTS and row.get(c) is None
+        else row.get(c)
         for c in DATASETS_COLUMNS
     )
 
