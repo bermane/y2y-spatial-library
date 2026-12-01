@@ -286,19 +286,41 @@ def _confirm_agol_removal(
     if not _agol_auto_push_enabled():
         console.print(
             "  Auto-push is off on this machine, so nothing on ArcGIS "
-            "Online changes now. The layer will be permanently deleted "
-            "by the next `y2y agol-sync reconcile`."
+            "Online changes now. The next `y2y agol-sync reconcile` "
+            + (
+                "checks whether the layer is still in use, then deletes "
+                "it or keeps it marked Deprecated."
+                if new_status == "deprecated"
+                else "permanently deletes the layer."
+            )
         )
         return row
 
-    console.print(
-        f"  Setting it to {new_status} permanently deletes that layer "
-        "and its source item from ArcGIS Online."
-    )
-    console.print(
-        "  Web maps and apps that use the layer will show it as broken. "
-        "Styling and pop-ups saved on the layer are lost."
-    )
+    if new_status == "deprecated":
+        console.print(
+            "  Setting it to deprecated checks whether the layer is still "
+            "in use: in a web map in the organisation, or requested in "
+            "the last six months."
+        )
+        console.print(
+            "  Not in use: the layer and its source item are permanently "
+            "deleted from ArcGIS Online. Styling and pop-ups saved on the "
+            "layer are lost."
+        )
+        console.print(
+            "  In use: the layer stays, marked Deprecated, and comes up "
+            "for a delete-or-snooze decision at the next removal review "
+            "(1 April or 1 October)."
+        )
+    else:
+        console.print(
+            f"  Setting it to {new_status} permanently deletes that layer "
+            "and its source item from ArcGIS Online."
+        )
+        console.print(
+            "  Web maps and apps that use the layer will show it as "
+            "broken. Styling and pop-ups saved on the layer are lost."
+        )
     if (row.get("sync_status") or "") in ("pending_pull", "conflict"):
         console.print(
             "  Edits made on ArcGIS Online that were not pulled into the "
@@ -324,7 +346,16 @@ def _report_agol_removal(
     if not after.get("agol_item_id"):
         console.print(
             f"  [green]removed from ArcGIS Online[/green] "
-            f"(item {before['agol_item_id']})"
+            f"(item {before['agol_item_id']}): not in use"
+        )
+    elif after.get("agol_removal_review_date"):
+        console.print(
+            "  [yellow]kept on ArcGIS Online, marked Deprecated[/yellow]: "
+            "the layer is still in use. Removal review on "
+            f"{after['agol_removal_review_date']}."
+        )
+        console.print(
+            f"  See what uses it with `y2y agol-sync usage {dataset_id}`."
         )
     else:
         console.print(
@@ -364,9 +395,11 @@ def update(
     """Update non-locked fields on an inventory row.
 
     Setting ``status=deprecated`` on a dataset that is published on
-    ArcGIS Online removes its layer there (after a confirmation); the
-    library file and the catalogue row are kept. Setting it back to
-    ``active`` publishes it again as a new item.
+    ArcGIS Online (after a confirmation) deletes its layer there if
+    nothing uses it. A layer that is still in a web map, or was
+    requested in the last six months, stays and is marked Deprecated
+    until the next removal review. The library file and the catalogue
+    row are kept. Setting it back to ``active`` publishes it again.
     """
     from . import lifecycle
 
@@ -507,6 +540,11 @@ def snooze(
     Use it when `y2y reconcile` lists a dataset as due for an update
     and there is nothing new to bring in yet. Catalogue only: nothing
     changes on ArcGIS Online.
+
+    Also use it for a deprecated dataset whose layer was kept on ArcGIS
+    Online and is listed by `y2y agol-sync reconcile` under "delete or
+    snooze": it keeps the layer until the next removal review
+    (1 April or 1 October). `--until` does not apply there.
     """
     from . import lifecycle
 
@@ -521,10 +559,17 @@ def snooze(
     except lifecycle.LifecycleError as exc:
         raise click.ClickException(str(exc))
 
-    console.print(
-        f"[green]snoozed[/green] — dataset_id=[bold]{dataset_id}[/bold] "
-        f"next update due: [cyan]{str(row.get('next_update_due'))[:10]}[/cyan]"
-    )
+    if row.get("status") == "deprecated":
+        console.print(
+            f"[green]snoozed[/green] — dataset_id=[bold]{dataset_id}[/bold] "
+            f"layer kept on AGOL; next removal review: "
+            f"[cyan]{row.get('agol_removal_review_date')}[/cyan]"
+        )
+    else:
+        console.print(
+            f"[green]snoozed[/green] — dataset_id=[bold]{dataset_id}[/bold] "
+            f"next update due: [cyan]{str(row.get('next_update_due'))[:10]}[/cyan]"
+        )
     _auto_export_xlsx(ctx)
 
 
@@ -921,12 +966,27 @@ def agol_sync_status(ctx: click.Context, deep: bool) -> None:
         console.print(
             f"[yellow]{len(due)} deprecated / tombstoned dataset(s) still "
             f"on AGOL[/yellow]; the next `y2y agol-sync reconcile` "
-            f"removes them:"
+            f"deals with them:"
         )
         for r in due:
             console.print(
                 f"  {r['dataset_id']}  {r.get('status')}  "
                 f"item={r.get('agol_item_id')}"
+            )
+
+    kept = [r for r in rows if agol_sync.is_kept_deprecated(r)]
+    if kept:
+        console.print()
+        console.print(
+            f"[yellow]{len(kept)} deprecated dataset(s) kept on AGOL, "
+            f"marked Deprecated, because the layer is still in use:[/yellow]"
+        )
+        for r in kept:
+            due_now = agol_sync.is_removal_review_due(r)
+            console.print(
+                f"  {r['dataset_id']}  item={r.get('agol_item_id')}  "
+                f"removal review {r.get('agol_removal_review_date')}"
+                + ("  [red](due: delete or snooze)[/red]" if due_now else "")
             )
 
     if not deep:
@@ -1272,6 +1332,12 @@ def agol_sync_reconcile(
     * Retries ``error`` rows once.
     * Skips ``unpublished`` / ``pending_pull`` / ``conflict``.
 
+    Before that it deals with retired datasets still on AGOL: a
+    tombstoned dataset's layer is deleted; a deprecated dataset's layer
+    is deleted if nothing uses it, otherwise kept and marked Deprecated
+    until the next removal review (1 April or 1 October). From that
+    date the report lists the layer under "delete or snooze".
+
     It then audits the Conservation Atlas group (read-only): layers in
     the group that the catalogue does not track, and catalogue
     datasets on AGOL that are not shared to the group.
@@ -1305,14 +1371,16 @@ def agol_sync_reconcile(
         f"[bold]{len(report.outcomes)}[/bold] rows processed"
     )
     for bucket in (
-        "removed_retired", "pushed", "pulled_flag", "error_retry_ok",
-        "clean_confirmed", "remove_failed", "push_failed",
+        "removed_retired", "kept_deprecated", "removal_review_due",
+        "pushed", "pulled_flag", "error_retry_ok",
+        "clean_confirmed", "kept_waiting", "remove_failed", "push_failed",
         "error_retry_failed", "skipped",
     ):
         n = report.counts_by_bucket.get(bucket, 0)
         if n:
             colour = "red" if "failed" in bucket else (
-                "yellow" if bucket == "pulled_flag" else "cyan"
+                "yellow" if bucket in ("pulled_flag", "removal_review_due")
+                else "cyan"
             )
             console.print(f"  [{colour}]{n:3d}[/{colour}]  {bucket}")
     audit = report.group_audit
@@ -1470,6 +1538,76 @@ def agol_sync_pull(
     _auto_export_xlsx(ctx)
 
 
+@agol_sync_group.command("usage")
+@click.argument("dataset_id")
+@click.pass_context
+def agol_sync_usage(ctx: click.Context, dataset_id: str) -> None:
+    """Show whether a dataset's AGOL layer is still being used.
+
+    Lists the web maps and scenes in the organisation that contain the
+    layer, and the number of requests it received in the last six
+    months. Read-only: nothing changes in the catalogue or on AGOL.
+    Sign in as an administrator, or only the maps shared with you are
+    scanned.
+
+    This is the check that decides, when a dataset is deprecated,
+    whether its layer is deleted or kept marked Deprecated.
+    """
+    from . import agol_config, agol_sync, agol_usage, inventory_manager
+
+    db_path, _, _ = _resolve_paths(ctx.obj["root"])
+    row = inventory_manager.get_dataset(db_path, dataset_id)
+    if row is None:
+        raise click.ClickException(f"dataset_id {dataset_id!r} not in catalogue")
+    if not row.get("agol_item_id"):
+        raise click.ClickException(
+            f"dataset {dataset_id!r} is not published on ArcGIS Online"
+        )
+    cfg = agol_config.load_config()
+    try:
+        gis = agol_sync.get_gis(cfg)
+    except agol_sync.AgolError as exc:
+        raise click.ClickException(str(exc))
+    item = gis.content.get(row["agol_item_id"])
+    if item is None:
+        raise click.ClickException(
+            f"AGOL item {row['agol_item_id']!r} no longer exists"
+        )
+
+    usage = agol_usage.check_usage(gis, item)
+    console.print(
+        f"[bold]{row.get('title') or dataset_id}[/bold] "
+        f"(item {row['agol_item_id']})"
+    )
+    if usage.web_maps:
+        console.print(f"  In {len(usage.web_maps)} web map(s):")
+        for m in usage.web_maps:
+            console.print(f"    {m.title}  (owner {m.owner}, item {m.item_id})")
+    else:
+        console.print(
+            f"  In no web map ({usage.maps_scanned} scanned)."
+        )
+    if usage.requests is None:
+        console.print(
+            f"  Requests in the last {agol_usage.USAGE_WINDOW_WORDS}: unknown"
+        )
+    else:
+        console.print(
+            f"  Requests in the last {agol_usage.USAGE_WINDOW_WORDS}: "
+            f"{usage.requests}"
+        )
+    for problem in usage.problems:
+        console.print(f"  [yellow]could not check fully:[/yellow] {problem}")
+    verdict = (
+        "[yellow]in use[/yellow]" if usage.in_use else "[green]not in use[/green]"
+    )
+    console.print(f"  Verdict: {verdict}")
+    if row.get("agol_removal_review_date"):
+        console.print(
+            f"  Removal review: {row['agol_removal_review_date']}"
+        )
+
+
 @agol_sync_group.command("unpublish")
 @click.argument("dataset_id")
 @click.option(
@@ -1496,8 +1634,10 @@ def agol_sync_unpublish(
 
     If AGOL refuses the deletion, the catalogue link is kept and the
     row is marked ``sync_status='error'``, because the layer is still
-    live. Deprecating or tombstoning a dataset does this removal
-    automatically; use this command to take an active dataset off AGOL.
+    live. Tombstoning a dataset does this removal automatically, and so
+    does deprecating one whose layer nothing uses. Use this command to
+    take an active dataset off AGOL, or to delete a deprecated
+    dataset's layer that was kept because it was still in use.
     """
     from . import agol_config, agol_sync
 

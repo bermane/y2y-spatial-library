@@ -56,7 +56,7 @@ DATASETS_COLUMNS: tuple[str, ...] = (
     "status", "date_added", "date_modified",
     # AGOL linkage
     "agol_item_id", "agol_published_at", "last_synced_at", "sync_status",
-    "agol_format",
+    "agol_format", "agol_removal_review_date",
     # intrinsic snapshot
     "checksum_sha256", "size_bytes", "mtime", "library_crs",
     "geographic_extent_bbox", "classification",
