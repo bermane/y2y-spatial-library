@@ -135,7 +135,7 @@
   <ol>
     <li><a href="#s1">Environment &amp; invocation</a></li>
     <li><a href="#s2">Ingest</a></li>
-    <li><a href="#s3">Lifecycle: update / rename / refresh / tombstone</a></li>
+    <li><a href="#s3">Lifecycle: update / rename / refresh / snooze / tombstone</a></li>
     <li><a href="#s4">Reconcile (filesystem)</a></li>
     <li><a href="#s5">Export</a></li>
     <li><a href="#s6">AGOL setup: login / init-categories</a></li>
@@ -179,7 +179,7 @@ C:\Y2Y\y2y-spatial-library\.venv\Scripts\Activate.ps1</pre>
     <tr><td><code>--actor</code></td><td>Changelog actor at promotion. Defaults to <code>$USER</code>.</td></tr>
   </tbody>
 </table>
-<p><strong>Review-sheet fields:</strong> <code>title</code>, <code>summary</code>, <code>description</code>, <code>category</code>, <code>subcategory</code> (Species only), <code>tags</code>, <code>terms_of_use</code>, <code>acknowledgements</code>, <code>data_steward</code>, <code>agol_format</code>, <code>authoritative</code>, <code>ready</code>. <code>agol_format</code> is pre-filled from the format and <code>authoritative</code> is pre-filled <code>yes</code>. <code>category</code> is guessed from the file name and is often empty. <code>target_filename</code> and <code>status</code> are pre-filled. For a raster, also fill <code>classification</code> (<code>continuous</code> or <code>categorical</code>). Optional: <code>temporal_start</code>, <code>temporal_end</code>, <code>notes</code>. The grey <code>source_size_mb</code> column shows the size of the source file, to help choose <code>agol_format</code> (see <code>agol_format</code> values); it appears in the review sheet only.</p>
+<p><strong>Review-sheet fields:</strong> <code>title</code>, <code>summary</code>, <code>description</code>, <code>category</code>, <code>subcategory</code> (Species only), <code>tags</code>, <code>terms_of_use</code>, <code>acknowledgements</code>, <code>data_steward</code>, <code>agol_format</code>, <code>authoritative</code>, <code>update_frequency</code>, <code>ready</code>. <code>agol_format</code> is pre-filled from the format, <code>authoritative</code> is pre-filled <code>yes</code> and <code>update_frequency</code> is pre-filled <code>NA</code>. <code>category</code> is guessed from the file name and is often empty. <code>target_filename</code> and <code>status</code> are pre-filled. For a raster, also fill <code>classification</code> (<code>continuous</code> or <code>categorical</code>). Optional: <code>temporal_start</code>, <code>temporal_end</code>, <code>notes</code>. The grey <code>source_size_mb</code> column shows the size of the source file, to help choose <code>agol_format</code> (see <code>agol_format</code> values); it appears in the review sheet only.</p>
 <p><strong>Header colours</strong> (also in the sheet's <code>legend</code> tab). Columns are laid out in this order, with <code>_validation_error</code> right after <code>ready</code>:</p>
 <table>
   <thead><tr><th>Colour</th><th>Meaning</th></tr></thead>
@@ -198,6 +198,7 @@ C:\Y2Y\y2y-spatial-library\.venv\Scripts\Activate.ps1</pre>
   <li><code>tags</code>: separate tags with <code>;</code> (a <code>,</code> also works). The cell cannot be empty. Enter <code>NA</code> (any letter case) on its own if the dataset should have no tags; <code>NA</code> is never published as a tag and cannot be mixed with real tags.</li>
   <li><code>authoritative</code>: <code>yes</code> or <code>no</code>. <code>yes</code> gives the ArcGIS Online item the "Authoritative" badge at push; <code>no</code> removes it.</li>
   <li><code>temporal_start</code> / <code>temporal_end</code>: the period the data covers, as <code>YYYY</code>, <code>YYYY-MM</code> or <code>YYYY-MM-DD</code>. Leave empty if it does not apply.</li>
+  <li><code>update_frequency</code>: how often the dataset is expected to be updated: <code>quarterly</code>, <code>biannually</code> or <code>annually</code>. The cell cannot be empty. Leave the pre-filled <code>NA</code> (any letter case) if no updates are expected. Reviews come up on fixed dates, listed under <code>y2y reconcile</code> (§4).</li>
   <li><code>agol_item_id</code>: leave empty. It is filled in when the dataset is published.</li>
 </ul>
 <div class="note"><strong>On validation failure:</strong> the row's <code>ready</code> flips to <code>FALSE</code> and <code>_validation_error</code> explains why. Fix the issue, set <code>ready=TRUE</code>, re-run <code>y2y ingest --approve</code>.</div>
@@ -219,14 +220,17 @@ C:\Y2Y\y2y-spatial-library\.venv\Scripts\Activate.ps1</pre>
     <tr><td><code>--yes</code></td><td>Skip the confirmation asked before deprecating a dataset that is published on AGOL.</td></tr>
   </tbody>
 </table>
-<p><strong>Updatable fields:</strong> <code>title</code>, <code>status</code> (<code>active</code>/<code>deprecated</code>), <code>classification</code> (raster only), <code>data_steward</code>, <code>summary</code>, <code>description</code>, <code>tags</code> (<code>;</code>-delimited, or <code>NA</code> for none), <code>terms_of_use</code>, <code>acknowledgements</code>, <code>agol_item_id</code>, <code>internal_notes</code>, <code>agol_format</code>, <code>authoritative</code> (<code>yes</code>/<code>no</code>), <code>temporal_start</code>, <code>temporal_end</code> (<code>YYYY</code>, <code>YYYY-MM</code> or <code>YYYY-MM-DD</code>; empty clears). <code>agol_item_id</code> is normally filled by the push; set it by hand only before <code>y2y agol-sync adopt</code>.</p>
+<p><strong>Updatable fields:</strong> <code>title</code>, <code>status</code> (<code>active</code>/<code>deprecated</code>), <code>classification</code> (raster only), <code>data_steward</code>, <code>summary</code>, <code>description</code>, <code>tags</code> (<code>;</code>-delimited, or <code>NA</code> for none), <code>terms_of_use</code>, <code>acknowledgements</code>, <code>agol_item_id</code>, <code>internal_notes</code>, <code>agol_format</code>, <code>authoritative</code> (<code>yes</code>/<code>no</code>), <code>temporal_start</code>, <code>temporal_end</code> (<code>YYYY</code>, <code>YYYY-MM</code> or <code>YYYY-MM-DD</code>; empty clears), <code>update_frequency</code> (<code>NA</code>, <code>quarterly</code>, <code>biannually</code> or <code>annually</code>). <code>agol_item_id</code> is normally filled by the push; set it by hand only before <code>y2y agol-sync adopt</code>.</p>
 <p>Rejected: locked columns (<code>checksum_sha256</code>, <code>size_bytes</code>, <code>mtime</code>, <code>library_crs</code>, <code>geographic_extent_bbox</code> — only <code>refresh</code> changes these) and movement-bound columns (<code>file_path</code>, <code>category</code>, <code>subcategory</code> — use <code>rename</code>). <code>status='tombstoned'</code> is rejected here — use <code>tombstone</code>.</p>
+<p><strong>Update schedule.</strong> Changing <code>update_frequency</code> puts the dataset on that frequency's next review date (§4); <code>NA</code> takes it off the schedule. The review date itself (<code>next_update_due</code>) is kept by the pipeline and cannot be set here: use <code>y2y snooze</code>. <code>update_frequency</code> stays in the catalogue, so changing only it does not push anything to AGOL.</p>
 <div class="note"><strong>Deprecating removes the layer from AGOL.</strong> <code>--set status=deprecated</code> on a published dataset warns you, asks for confirmation, then permanently deletes its AGOL item(s). The library file and the catalogue row are kept. Answering no changes nothing. If AGOL cannot be reached, the status still changes and the next <code>y2y agol-sync reconcile</code> removes the layer. Web maps and apps that use the layer will show it as broken, and styling saved on the layer is lost, so check on AGOL first when in doubt. <code>--set status=active</code> publishes the dataset again as a <strong>new</strong> item with a new ID.</div>
 <pre><span class="k">y2y update</span> ds_01ABC --set summary=<span class="c">"Revised text"</span>
 <span class="k">y2y update</span> ds_01ABC --set tags=<span class="c">"caribou;telemetry"</span> --set data_steward=<span class="c">"Ethan"</span>
 <span class="k">y2y update</span> ds_01ABC --set agol_format=vector-tile-layer
 <span class="k">y2y update</span> ds_01ABC --set tags=NA --set authoritative=no
 <span class="k">y2y update</span> ds_01ABC --set temporal_start=2020 --set temporal_end=2020
+<span class="k">y2y update</span> ds_01ABC --set update_frequency=annually    <span class="c"># review every 1 April</span>
+<span class="k">y2y update</span> ds_01ABC --set update_frequency=NA          <span class="c"># no more updates expected</span>
 <span class="k">y2y update</span> ds_01ABC --set status=deprecated     <span class="c"># also removes it from AGOL</span>
 <span class="k">y2y update</span> ds_01ABC --set status=active         <span class="c"># publishes it again (new item)</span></pre>
 
@@ -239,7 +243,23 @@ C:\Y2Y\y2y-spatial-library\.venv\Scripts\Activate.ps1</pre>
 <h3><code>y2y refresh</code></h3>
 <pre>y2y refresh [--actor TEXT] DATASET_ID</pre>
 <p>Re-stat the canonical file after editing it in place. Recomputes checksum / size / mtime / crs / bbox from disk. Refuses if the file no longer passes canonical validators. No-op when nothing changed.</p>
+<p>If the dataset was due for an update (see <code>y2y snooze</code>), the refresh counts as that update and the dataset moves to its next review date.</p>
 <pre><span class="k">y2y refresh</span> ds_01ABC</pre>
+
+<h3><code>y2y snooze</code></h3>
+<pre>y2y snooze [--until DATE] [--reason TEXT] [--actor TEXT] DATASET_ID</pre>
+<p>Move a dataset's update reminder to its next review date. Use it when <code>y2y reconcile</code> lists a dataset under "Updates due" and there is nothing new to bring in yet. Only <code>next_update_due</code> changes, with a changelog entry. Nothing is sent to AGOL.</p>
+<table>
+  <thead><tr><th>Option</th><th>Description</th></tr></thead>
+  <tbody>
+    <tr><td><code>--until</code></td><td>Snooze to this date (<code>YYYY-MM-DD</code>, after today) instead of the next review date.</td></tr>
+    <tr><td><code>--reason</code></td><td>Optional reason recorded in the changelog.</td></tr>
+    <tr><td><code>--actor</code></td><td>Changelog actor. Defaults to <code>$USER</code>.</td></tr>
+  </tbody>
+</table>
+<p>Refused for a dataset with no update schedule (<code>update_frequency</code> is <code>NA</code>) and for one that is deprecated or tombstoned.</p>
+<pre><span class="k">y2y snooze</span> ds_01ABC                          <span class="c"># ask again at the next review date</span>
+<span class="k">y2y snooze</span> ds_01ABC --until 2027-06-01 --reason <span class="c">"2026 edition due in May"</span></pre>
 
 <h3><code>y2y tombstone</code></h3>
 <pre>y2y tombstone [--reason TEXT] [--actor TEXT] [--yes] DATASET_ID</pre>
@@ -267,6 +287,26 @@ C:\Y2Y\y2y-spatial-library\.venv\Scripts\Activate.ps1</pre>
   </tbody>
 </table>
 <p><strong>Findings:</strong> orphans (file, no row), ghosts (row, no file), drift (content changed + non-canonical), schema violations, renames (deep-mode checksum pairs), auto-resolved drift (changed but still canonical — snapshot auto-refreshed), and VTPK invariants (missing / stale / orphan).</p>
+<p><strong>Updates due (reminder).</strong> Datasets with an <code>update_frequency</code> are reviewed on fixed dates, the same for every dataset, so they come up together:</p>
+<table>
+  <thead><tr><th><code>update_frequency</code></th><th>Review dates</th></tr></thead>
+  <tbody>
+    <tr><td><code>quarterly</code></td><td>1 January, 1 April, 1 July, 1 October</td></tr>
+    <tr><td><code>biannually</code></td><td>1 April, 1 October</td></tr>
+    <tr><td><code>annually</code></td><td>1 April</td></tr>
+  </tbody>
+</table>
+<p>From a review date on, the report's "Updates due" section lists each dataset to review until you deal with it, and a second section lists those coming up in the next 30 days. The console prints the counts. These are reminders, not findings. A deprecated or tombstoned dataset is never listed, and a dataset added within 30 days of a review date skips that date. For each dataset that is due, check whether newer data exists, then:</p>
+<table>
+  <thead><tr><th>Situation</th><th>What to do</th></tr></thead>
+  <tbody>
+    <tr><td>Nothing new yet</td><td><code>y2y snooze &lt;id&gt;</code></td></tr>
+    <tr><td>A correction to the same dataset</td><td>Edit the library file in place, then <code>y2y refresh &lt;id&gt;</code>. It moves to its next review date by itself.</td></tr>
+    <tr><td>A new edition</td><td>Ingest it as a new dataset (set its <code>update_frequency</code>), then <code>y2y update &lt;old id&gt; --set status=deprecated</code></td></tr>
+    <tr><td>No more updates expected</td><td><code>y2y update &lt;id&gt; --set update_frequency=NA</code></td></tr>
+  </tbody>
+</table>
+<p>Reconcile's own automatic refresh never moves a review date.</p>
 <p><strong>Mutations:</strong> drift on still-canonical files auto-refreshes; renames apply only with <code>--fix-renames</code>. Orphans, ghosts, and schema violations surface for manual handling.</p>
 <pre><span class="k">y2y reconcile</span>
 <span class="k">y2y reconcile --deep</span>
@@ -552,6 +592,12 @@ any-with-item ──deprecate/tombstone─&gt; unpublished (layer removed)</pre>
 <pre><span class="c"># ingest the new edition as its own dataset, then retire the old one</span>
 <span class="k">y2y update</span> ds_01OLD --set status=deprecated
 <span class="c"># confirms, then removes the old layer from AGOL; file + row are kept</span></pre>
+
+<h3>Handle a dataset that is due for an update</h3>
+<pre><span class="k">y2y reconcile</span>                                <span class="c"># report lists it under "Updates due"</span>
+<span class="k">y2y snooze</span> ds_01ABC                          <span class="c"># nothing new yet: ask again at the next review date</span>
+<span class="c"># or, after editing the library file in place:</span>
+<span class="k">y2y refresh</span> ds_01ABC                         <span class="c"># moves to its next review date</span></pre>
 
 <h3>Resolve AGOL-side edits</h3>
 <pre><span class="k">y2y agol-sync reconcile</span>           <span class="c"># flags drifted rows pending_pull</span>
