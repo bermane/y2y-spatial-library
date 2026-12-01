@@ -162,6 +162,19 @@ CREATE TABLE IF NOT EXISTS datasets (
     -- as the item's content status (agol_sync._apply_content_status).
     authoritative           INTEGER NOT NULL DEFAULT 1
                                 CHECK (authoritative IN (0, 1)),
+    -- Update tracking. Added by migration 013. update_frequency is
+    -- steward-declared: how often the dataset is expected to be updated;
+    -- 'NA' = no update schedule. Reviews fall on fixed dates in the year
+    -- (pipeline/update_tracking.py). next_update_due is pipeline-filled:
+    -- the review date the dataset next comes up on; NULL when there is
+    -- no schedule. `y2y reconcile` lists active datasets whose date has
+    -- passed; `y2y snooze` and a `y2y refresh` of a due dataset move it
+    -- to the next review date. Catalogue only, never sent to AGOL.
+    update_frequency        TEXT NOT NULL DEFAULT 'NA'
+                                CHECK (update_frequency IN (
+                                    'NA', 'quarterly', 'biannually', 'annually'
+                                )),
+    next_update_due         TEXT,                            -- ISO-8601 UTC
 
     -- [type-agnostic] Lifecycle state & timestamps -----------------------
     status                  TEXT NOT NULL DEFAULT 'active'

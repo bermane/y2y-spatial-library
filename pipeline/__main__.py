@@ -453,13 +453,16 @@ def refresh(ctx: click.Context, dataset_id: str, actor: str | None) -> None:
     """
     from . import lifecycle
 
+    from . import inventory_manager
+
     db_path, library, _ = _resolve_paths(ctx.obj["root"])
+    before = inventory_manager.get_dataset(db_path, dataset_id) or {}
 
     try:
         row = lifecycle.refresh(
             db_path, library,
             dataset_id=dataset_id, actor=actor or _default_actor(),
-            auto_push=True,
+            auto_push=True, advance_update_due=True,
         )
     except lifecycle.LifecycleError as exc:
         raise click.ClickException(str(exc))
@@ -469,6 +472,59 @@ def refresh(ctx: click.Context, dataset_id: str, actor: str | None) -> None:
         f"dataset_id=[bold]{dataset_id}[/bold]"
     )
     console.print(f"  date_modified: [cyan]{row.get('date_modified')}[/cyan]")
+    if row.get("next_update_due") != before.get("next_update_due"):
+        console.print(
+            f"  the dataset was due for an update; next update due: "
+            f"[cyan]{str(row.get('next_update_due'))[:10]}[/cyan]"
+        )
+    _auto_export_xlsx(ctx)
+
+
+@cli.command()
+@click.argument("dataset_id")
+@click.option(
+    "--until",
+    default=None,
+    help="Date to snooze the reminder to (YYYY-MM-DD). Default: the "
+         "dataset's next review date.",
+)
+@click.option("--reason", default=None, help="Optional reason recorded in the changelog.")
+@click.option(
+    "--actor",
+    default=None,
+    help="Name to record as the changelog actor. Defaults to $USER.",
+)
+@click.pass_context
+def snooze(
+    ctx: click.Context,
+    dataset_id: str,
+    until: str | None,
+    reason: str | None,
+    actor: str | None,
+) -> None:
+    """Move a dataset's update reminder to a later date.
+
+    Use it when `y2y reconcile` lists a dataset as due for an update
+    and there is nothing new to bring in yet. Catalogue only: nothing
+    changes on ArcGIS Online.
+    """
+    from . import lifecycle
+
+    db_path, _, _ = _resolve_paths(ctx.obj["root"])
+
+    try:
+        row = lifecycle.snooze(
+            db_path,
+            dataset_id=dataset_id, actor=actor or _default_actor(),
+            until=until, reason=reason,
+        )
+    except lifecycle.LifecycleError as exc:
+        raise click.ClickException(str(exc))
+
+    console.print(
+        f"[green]snoozed[/green] — dataset_id=[bold]{dataset_id}[/bold] "
+        f"next update due: [cyan]{str(row.get('next_update_due'))[:10]}[/cyan]"
+    )
     _auto_export_xlsx(ctx)
 
 
@@ -550,7 +606,8 @@ def reconcile(
     actor: str | None,
 ) -> None:
     """Reconcile library/ against inventory.db and write a timestamped report."""
-    from . import lifecycle, reconcile as reconcile_mod
+    from . import lifecycle, update_tracking
+    from . import reconcile as reconcile_mod
 
     root: Path = ctx.obj["root"]
     db_path, library, _ = _resolve_paths(root)
@@ -590,6 +647,16 @@ def reconcile(
         console.print(
             f"  [dim]auto-resolved drift: {len(result.auto_resolved)} "
             f"(snapshot refreshed; see changelog)[/dim]"
+        )
+    if result.updates.due:
+        console.print(
+            f"  [yellow]updates due: {len(result.updates.due)}[/yellow] "
+            f"(reminder; see the report, then `y2y snooze` or update each one)"
+        )
+    if result.updates.upcoming:
+        console.print(
+            f"  [dim]updates due in the next {update_tracking.UPCOMING_DAYS} "
+            f"days: {len(result.updates.upcoming)}[/dim]"
         )
     console.print(f"  report: [cyan]{result.report_path}[/cyan]")
 
