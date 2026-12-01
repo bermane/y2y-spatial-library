@@ -20,8 +20,11 @@
     below only does real work when a release changed the *dependencies*; it is
     safe to run every time.
 
-    NOTE: this does NOT touch your data (library/, inventory/, queue/). Those
-    live outside git and are never modified by an update.
+    NOTE: this does NOT touch your library files or the queue. If the new
+    release changed the layout of the catalogue (inventory.db), the last step
+    brings your catalogue up to date. It first saves a copy of the catalogue
+    in the "backups" folder next to the code. Pause OneDrive sync before you
+    run this script, as for any y2y command.
 #>
 
 param(
@@ -57,6 +60,24 @@ Write-Host "-- CLI smoke --" -ForegroundColor Cyan
 & $venvPython -m pipeline --help | Select-Object -First 3
 Write-Host "-- Installed version --" -ForegroundColor Cyan
 & $venvPython -m pipeline --version
+
+# --- 4. Bring the catalogue up to date --------------------------------------
+# Applies any catalogue migration the new release needs. Does nothing when the
+# catalogue is already current. A backup copy is saved first.
+Write-Host "-- Catalogue --" -ForegroundColor Cyan
+if (-not $env:Y2Y_ROOT) {
+    Write-Host "Y2Y_ROOT is not set in this window, so the catalogue was not checked here." -ForegroundColor Yellow
+    Write-Host "That is fine: the next y2y command checks it and updates it if needed." -ForegroundColor Yellow
+} elseif (-not (Test-Path (Join-Path $env:Y2Y_ROOT "inventory\inventory.db"))) {
+    Write-Host "No catalogue found under Y2Y_ROOT yet. Nothing to update."
+} else {
+    & $venvPython -m pipeline migrate
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "ERROR: the catalogue could not be updated. Do not run y2y commands yet." -ForegroundColor Red
+        Write-Host "Send the output above to Ethan. Your catalogue was backed up before any change." -ForegroundColor Red
+        exit 1
+    }
+}
 
 Write-Host ""
 Write-Host "=== Update complete ===" -ForegroundColor Green

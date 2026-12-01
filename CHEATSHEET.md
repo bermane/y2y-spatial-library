@@ -48,6 +48,7 @@ y2y tombstone <id> --reason "…"                        # soft-delete + erase f
 y2y reconcile                # fast: catalogue ↔ filesystem, and lists datasets due for an update
 y2y reconcile --deep         # recompute checksums
 y2y export-xlsx              # re-render inventory.xlsx (usually automatic)
+y2y migrate --status         # is the catalogue up to date? (updates are automatic)
 ```
 
 ### Publish to AGOL

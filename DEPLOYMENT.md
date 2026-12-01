@@ -146,6 +146,15 @@ mid-write**.
   February 2027 launch to Y2Y staff.
 - To go back to an earlier release:
   `scripts/update_windows.ps1 -Version vX.Y.Z`.
+- Catalogue migrations are automatic. `scripts/update_windows.ps1` runs
+  `y2y migrate` after installing a release, and every `y2y` command checks the
+  catalogue when it starts. Pending migrations are applied in order after the
+  catalogue is copied to the `backups` folder in the software folder. No one
+  runs a migration script by hand.
+- Going back to an earlier release does not undo a migration. If the catalogue
+  is newer than the code, `y2y` refuses to run and says so. To really go back,
+  restore the matching `pre-migration` copy from `backups` over
+  `inventory.db` (OneDrive paused), then install the older release.
 
 ---
 

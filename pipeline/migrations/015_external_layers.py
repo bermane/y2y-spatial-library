@@ -44,7 +44,9 @@ Behaviour
 
 Usage
 -----
-Pause OneDrive sync first, then::
+Applied automatically by ``pipeline/migrate.py`` (``y2y migrate``, or
+any ``y2y`` command). To run it by hand, pause OneDrive sync first,
+then::
 
     python pipeline/migrations/015_external_layers.py --db <path to inventory.db>
 """

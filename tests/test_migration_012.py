@@ -6,11 +6,25 @@ import importlib
 import sqlite3
 from contextlib import closing
 
+import pytest
+
 from pipeline import db as _db
 from pipeline import inventory_manager
 
 m011 = importlib.import_module("pipeline.migrations.011_authoritative_column")
 m012 = importlib.import_module("pipeline.migrations.012_rename_format_crs_to_library")
+
+
+@pytest.fixture(autouse=True)
+def _catalogue_from_an_older_release(monkeypatch):
+    """Create catalogues without the "already migrated" stamp.
+
+    A catalogue made by this release is stamped with every migration
+    (pipeline/migrate.py). These tests run the script on a catalogue
+    made by an older release, which has no such stamp.
+    """
+    from pipeline import migrate
+    monkeypatch.setattr(migrate, "stamp_fresh", lambda conn: None)
 
 
 def _columns(db_path) -> set[str]:
