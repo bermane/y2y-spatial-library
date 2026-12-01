@@ -980,6 +980,50 @@ database, the script must not be edited (a corrected migration is a
 new file, not an amendment to the old one). Each migration records
 its version in `schema_migrations` on success.
 
+**Migrations are applied automatically** (`pipeline/migrate.py`). The
+steward never runs one by hand:
+
+- `scripts/update_windows.ps1` ends by running `y2y migrate`, so
+  installing a release also brings the catalogue up to date.
+- Every `y2y` command makes the same check when it resolves the
+  catalogue path, as a safety net for an update that skipped that
+  step. It finds nothing to do in the normal case, and `--help` never
+  triggers it.
+
+How it works:
+
+- **What is pending.** Every script numbered above 010 that is not
+  recorded in `schema_migrations`, applied oldest first. Each script
+  is idempotent and transactional: if its change is already present it
+  only records itself. That is how a catalogue created by 0.9.0, whose
+  `schema.sql` already had the 011 and 012 changes but recorded no
+  migrations, is brought up to date.
+- **Backup first.** Before the first pending migration runs, the
+  catalogue is copied (SQLite online backup) to
+  `inventory_<timestamp>_pre-migration_<first>-<last>.db` in the
+  `backups` folder of the software folder, which is gitignored and
+  outside the data root, so the copy stays out of SharePoint.
+  `Y2Y_BACKUP_DIR` overrides the folder. No backup is made when
+  nothing is pending. If the backup cannot be made, nothing is changed.
+- **Failure stops everything.** If a script fails, the ones before it
+  stay applied, the rest are not attempted, the command is refused and
+  the error names the backup.
+- **A newer catalogue is refused.** If `schema_migrations` records a
+  version this code does not know, the code is older than the
+  catalogue (a rollback to an earlier release). Every command stops
+  and asks for the code to be updated, instead of writing to a schema
+  it does not understand.
+- **New catalogues start current.** `db.get_connection` stamps a
+  catalogue it creates with every known migration, since `schema.sql`
+  already includes them.
+- **Migrations 001 to 010 are never automatic.** They were one-time
+  conversions of the pre-0.9.0 library and stay manual scripts.
+
+A new migration needs nothing extra to take part: add the numbered
+script with `MIGRATION_VERSION`, `MIGRATION_DESCRIPTION` and an
+idempotent `run(*, db_path) -> int`, and update `schema.sql`.
+`y2y migrate --status` lists what a catalogue has had.
+
 Two migrations exist today:
 
 - **001** — bootstrap: convert the legacy `inventory.xlsx` into
