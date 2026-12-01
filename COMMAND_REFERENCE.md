@@ -97,7 +97,10 @@ from the format and `authoritative` is pre-filled `yes`. `category` is
 guessed from the file name and is often empty. `target_filename` and
 `status` are pre-filled. For a raster, also fill `classification`
 (`continuous` or `categorical`). Optional: `temporal_start`,
-`temporal_end`, `notes`.
+`temporal_end`, `notes`. The grey `source_size_mb` column shows the size
+of the source file, to help choose `agol_format` (see
+[`agol_format` values](#agol_format-values)); it appears in the review
+sheet only.
 
 **Header colours** (also in the sheet's `legend` tab). Columns are laid out
 in this order, with `_validation_error` right after `ready`:
@@ -660,6 +663,16 @@ any-with-item ──deprecate/tombstone─> unpublished (layer removed)
 | `feature-layer`     | geopackage    | Hosted Feature Layer (default for GPKG). |
 | `imagery-layer`     | geotiff       | Hosted Imagery Layer (default for GeoTIFF; no-source model). |
 | `vector-tile-layer` | geopackage    | Vector Tile Layer — needs a steward-built VTPK (§13). |
+
+**Choosing for a vector.** Keep `feature-layer` when staff need to query,
+filter, edit or download the data. Consider `vector-tile-layer` for a
+backdrop or context layer, or a large layer that is mostly just viewed. A
+large layer that people still need to download can go up as vector tiles,
+with its description pointing to the source GeoPackage on SharePoint.
+About 100 MB (`source_size_mb` in the review sheet) is a good point to
+start weighing it, not a hard rule: it depends on the layer. Feature
+storage costs about 2.4 credits per 10 MB per month; tile storage costs
+about 1.2 credits per GB per month.
 
 ### Environment variables
 

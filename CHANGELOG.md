@@ -4,6 +4,14 @@ Releases of the `y2y` pipeline code. The newest release is at the top. Each
 release is a git tag (`vX.Y.Z`) on `main`, and `y2y --version` prints the
 version that is installed.
 
+## Unreleased
+
+- The review sheet (`pending.xlsx`) has a new grey `source_size_mb` column,
+  filled at scan with the size of the source file, to help the steward
+  choose `agol_format`. It is not stored in the catalogue.
+- Documented how to choose between `feature-layer` and `vector-tile-layer`,
+  with the ArcGIS Online credit cost of each.
+
 ## 0.9.0 - 2026-11-24
 
 Pilot release for the first deployment on the data steward's Windows machine.
