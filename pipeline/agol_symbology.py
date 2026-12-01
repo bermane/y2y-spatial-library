@@ -825,6 +825,30 @@ def describe_standard(row: dict[str, Any], target: str) -> str:
     )
 
 
+def _mark_synced_after_restyle(
+    db_path: Path, row: dict[str, Any], modified_before: str | None,
+) -> None:
+    """Move the row's sync time past the style write restyle just made.
+
+    Writing the style changes the AGOL item's modified time, so without
+    this the next reconcile reports the layer as edited on AGOL. Only
+    done when the row was clean and AGOL held no newer edit before the
+    write, so an edit the steward has not looked at yet is still
+    reported.
+    """
+    from . import inventory_manager
+    from .utils import utc_now_iso
+
+    last_synced = row.get("last_synced_at")
+    if row.get("sync_status") != "clean" or not last_synced:
+        return
+    if modified_before is None or modified_before > last_synced:
+        return
+    inventory_manager.update_dataset(
+        db_path, row["dataset_id"], {"last_synced_at": utc_now_iso()},
+    )
+
+
 def restyle(
     db_path: Path,
     dataset_id: str,
@@ -840,8 +864,9 @@ def restyle(
     and only when the steward runs it. Saves the style it replaces to
     ``reports/restyle_<dataset_id>_<timestamp>.json`` first, and stops
     without touching the layer if that file cannot be written. Changes
-    the drawing style only. The catalogue row is not changed; the run
-    is recorded in the changelog.
+    the drawing style only. The only catalogue change is the row's sync
+    time (see :func:`_mark_synced_after_restyle`); the run is recorded
+    in the changelog.
 
     Returns ``(backup path, note)``.
 
@@ -850,7 +875,7 @@ def restyle(
             styling, or AGOL rejected the write.
     """
     from . import agol_vtpk, inventory_manager
-    from .agol_sync import AgolError, _resolve_service_item
+    from .agol_sync import AgolError, _agol_modified_iso, _resolve_service_item
     from .utils import utc_now_iso
 
     row = inventory_manager.get_dataset(db_path, dataset_id)
@@ -873,6 +898,8 @@ def restyle(
             f"AGOL item {item_id} is a {getattr(item, 'type', None)!r}, not "
             f"a {expected!r}; there is no layer style to reset"
         )
+    # Read before the write below changes it.
+    modified_before = _agol_modified_iso(item)
 
     source_path = library_root / row["file_path"]
     vtpk_path = None
@@ -924,6 +951,7 @@ def restyle(
     ]
     note_parts.extend(notes)
     note = " | ".join(note_parts)
+    _mark_synced_after_restyle(db_path, row, modified_before)
     inventory_manager.append_changelog(
         db_path,
         timestamp=now,

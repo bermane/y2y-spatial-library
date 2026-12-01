@@ -1480,7 +1480,10 @@ confirmation. It first saves the style it replaces to
 `reports/restyle_<dataset_id>_<timestamp>.json` and stops without
 touching the layer if that file cannot be written. It changes the
 drawing style only, refuses an attribute-styled vector tile package,
-has no "all layers" mode, and records the run in the changelog.
+has no "all layers" mode, and records the run in the changelog. It
+moves the row's `last_synced_at` past its own write, so reconcile does
+not report the restyle as AGOL drift, unless AGOL already held a newer
+edit or the row was not `clean`.
 
 **To review in 0.9.1.** The colours and defaults are a first version.
 Check them (including a colour-blindness simulation of the ten category
@@ -1652,6 +1655,11 @@ snooze"). It then iterates every active row:
   if AGOL is newer, flag `pending_pull`.
 - `error` → retry push once.
 - `unpublished` / `pending_pull` / `conflict` → skipped (steward's call).
+
+With `--dry-run`, rows the real run would remove or push are reported
+as `would_remove` and `would_push`, not as skipped.
+For a deprecated row, `would_remove` covers both outcomes: deleted, or
+kept on AGOL marked Deprecated because it is still in use.
 
 It then runs the group audit (next section) and writes one markdown
 report to `reports/agol_reconcile_<ts>.md`. Intended for a weekly
