@@ -88,7 +88,8 @@ class SyncResult(NamedTuple):
     """Outcome of a single push / pull / adopt operation."""
 
     dataset_id: str
-    action: str               # 'push' / 'pull' / 'adopt' / 'unpublish'
+    action: str               # 'push' / 'pull' / 'adopt' / 'unpublish' /
+                              # 'keep_deprecated'
     sync_status_before: str
     sync_status_after: str
     agol_item_id: str | None
@@ -939,6 +940,9 @@ def push(
         "agol_item_id": item.id,
         "last_synced_at": now,
         "sync_status": "clean",
+        # Only a deprecated dataset waits for a removal review; a row
+        # being pushed is active again.
+        "agol_removal_review_date": None,
     }
     if not row.get("agol_published_at"):
         updates["agol_published_at"] = now
@@ -2295,6 +2299,9 @@ _AUTHORITATIVE_STATUSES: frozenset[str] = frozenset({
 # needs a verified organisation, so the pipeline never sets it; if the
 # steward has set it by hand, push leaves it alone.
 _AUTHORITATIVE_STATUS = "org_authoritative"
+# The content status behind AGOL's "Deprecated" badge. Set by the
+# pipeline on a retired dataset's layer that is still in use.
+DEPRECATED_STATUS = "deprecated"
 
 
 def compute_content_status(row: dict[str, Any]) -> str | None:
@@ -2323,7 +2330,10 @@ def _apply_content_status(
     * ``authoritative`` yes → set ``org_authoritative``, unless the item
       already carries an authoritative status.
     * ``authoritative`` no → clear an authoritative status. Any other
-      status (``deprecated``) is the steward's own and is left alone.
+      status (``deprecated``) is the steward's own and is left alone,
+      unless the pipeline set it: a row with a removal review date was
+      marked Deprecated when it was retired, and is active again now,
+      so that badge is cleared too.
 
     Marking content authoritative needs an administrator, or a role
     with that privilege. AGOL is downstream, so a refusal must never
@@ -2334,8 +2344,12 @@ def _apply_content_status(
     try:
         wanted = compute_content_status(row)
         current = _current_content_status(item)
+        pipeline_deprecated = (
+            current == DEPRECATED_STATUS
+            and bool(row.get("agol_removal_review_date"))
+        )
         if wanted is None:
-            if current not in _AUTHORITATIVE_STATUSES:
+            if current not in _AUTHORITATIVE_STATUSES and not pipeline_deprecated:
                 return
         elif current in _AUTHORITATIVE_STATUSES:
             return
@@ -2343,7 +2357,7 @@ def _apply_content_status(
         item.content_status = wanted
         after = _current_content_status(item)
         ok = (after in _AUTHORITATIVE_STATUSES) if wanted else (
-            after not in _AUTHORITATIVE_STATUSES
+            after not in _AUTHORITATIVE_STATUSES and after != DEPRECATED_STATUS
         )
         if not ok:
             raise AgolError("AGOL did not accept the change")
@@ -2627,8 +2641,17 @@ _AUTO_PUSHABLE_STATUSES: frozenset[str] = frozenset({
 # is the whole signal.
 RETIRED_STATUSES: frozenset[str] = frozenset({"deprecated", "tombstoned"})
 
+# Month and day of the two removal reviews each year. A deprecated
+# dataset whose layer is still in use stays on AGOL until the next one.
+# These are the biannual dates of the shared review calendar (quarterly
+# 1 Jan / 1 Apr / 1 Jul / 1 Oct, biannual 1 Apr / 1 Oct, annual 1 Apr).
+# TODO(update-tracking): import the calendar from
+# pipeline/update_tracking.py once that module is on main, so the dates
+# are defined in one place.
+REMOVAL_REVIEW_DATES: tuple[tuple[int, int], ...] = ((4, 1), (10, 1))
 
-def is_due_for_removal(row: dict[str, Any]) -> bool:
+
+def is_retired_on_agol(row: dict[str, Any]) -> bool:
     """True iff the row is retired but still linked to an AGOL item."""
     return (
         row.get("status") in RETIRED_STATUSES
@@ -2636,14 +2659,244 @@ def is_due_for_removal(row: dict[str, Any]) -> bool:
     )
 
 
+def is_kept_deprecated(row: dict[str, Any]) -> bool:
+    """True iff a deprecated row's layer is being kept until a review.
+
+    The layer was found to be in use when the dataset was deprecated,
+    so it stays on AGOL with the Deprecated badge and the row carries
+    the date of its next removal review. Tombstoned rows are never
+    kept: their library file is gone.
+    """
+    return (
+        row.get("status") == "deprecated"
+        and bool(row.get("agol_item_id"))
+        and bool(row.get("agol_removal_review_date"))
+    )
+
+
+def is_due_for_removal(row: dict[str, Any]) -> bool:
+    """True iff the row's AGOL item still has to be dealt with.
+
+    A retired row that is linked to an AGOL item and is not being kept
+    for a review. For a tombstoned row that means deletion; for a
+    deprecated row it means the use check, then deletion or keeping
+    (:func:`retire_from_agol`).
+    """
+    return is_retired_on_agol(row) and not is_kept_deprecated(row)
+
+
 def rows_due_for_removal(db_path: Path) -> list[dict[str, Any]]:
-    """Retired rows (deprecated / tombstoned) still linked to AGOL."""
+    """Retired rows (deprecated / tombstoned) still to be dealt with."""
     from . import inventory_manager
 
     return [
         r for r in inventory_manager.load_inventory(db_path)
         if is_due_for_removal(r)
     ]
+
+
+def rows_kept_deprecated(db_path: Path) -> list[dict[str, Any]]:
+    """Deprecated rows whose layer is kept on AGOL until a review."""
+    from . import inventory_manager
+
+    return [
+        r for r in inventory_manager.load_inventory(db_path)
+        if is_kept_deprecated(r)
+    ]
+
+
+def next_removal_review_date(after: Any = None) -> str:
+    """The first removal review date strictly after ``after`` (ISO date).
+
+    ``after`` is a ``datetime.date``; today when omitted.
+    """
+    from datetime import date
+
+    start = after or date.today()
+    candidates = [
+        date(year, month, day)
+        for year in (start.year, start.year + 1)
+        for month, day in REMOVAL_REVIEW_DATES
+    ]
+    return min(d for d in candidates if d > start).isoformat()
+
+
+def is_removal_review_due(row: dict[str, Any], today: Any = None) -> bool:
+    """True iff a kept layer's review date has arrived."""
+    from datetime import date
+
+    if not is_kept_deprecated(row):
+        return False
+    try:
+        review = date.fromisoformat(str(row["agol_removal_review_date"])[:10])
+    except ValueError:
+        return True  # unreadable date: put it in front of the steward
+    return review <= (today or date.today())
+
+
+def _set_deprecated_badge(item: Any) -> str | None:
+    """Give ``item`` the AGOL Deprecated badge. Returns a problem or None.
+
+    Replaces an Authoritative status: an item has one content status.
+    The SDK's setter does not raise when AGOL declines, so the status
+    is read back.
+    """
+    try:
+        if _current_content_status(item) == DEPRECATED_STATUS:
+            return None
+        item.content_status = DEPRECATED_STATUS
+        if _current_content_status(item) != DEPRECATED_STATUS:
+            return "AGOL did not accept the change"
+    except Exception as exc:
+        return str(exc)
+    return None
+
+
+def retire_from_agol(
+    db_path: Path,
+    dataset_id: str,
+    gis,
+    config: AgolConfig,
+    *,
+    actor: str,
+    today: Any = None,
+) -> SyncResult:
+    """Deal with the AGOL item of a row that has just been retired.
+
+    * **Tombstoned** → delete the item (:func:`unpublish`). The library
+      file is gone, so there is nothing to keep it for.
+    * **Deprecated** → check whether the layer is still used
+      (:mod:`pipeline.agol_usage`): in an organisation web map, or
+      requested in the last six months.
+
+      - Not used → delete the item, as for a tombstoned row.
+      - Used, or the check could not be completed → keep the item, give
+        it AGOL's Deprecated badge, and set
+        ``agol_removal_review_date`` to the next removal review. From
+        that date the reconcile report asks the steward to delete the
+        layer (``y2y agol-sync unpublish``) or snooze the decision.
+
+    Keeping changes nothing else: ``sync_status`` and the link stay as
+    they were, and the row is never pushed while it is deprecated.
+    """
+    from . import agol_usage, inventory_manager
+
+    row = inventory_manager.get_dataset(db_path, dataset_id)
+    if row is None:
+        raise AgolError(f"dataset_id {dataset_id!r} not in catalogue")
+    if row.get("status") != "deprecated":
+        return unpublish(db_path, dataset_id, gis, config, actor=actor)
+
+    agol_item_id = row.get("agol_item_id")
+    if not agol_item_id:
+        raise AgolError(
+            f"row {dataset_id!r} has no agol_item_id; nothing to retire"
+        )
+    item = gis.content.get(agol_item_id)
+    if item is None:
+        # Already gone from AGOL: unpublish clears the link.
+        return unpublish(db_path, dataset_id, gis, config, actor=actor)
+
+    usage = agol_usage.check_usage(gis, item)
+    if not usage.in_use:
+        result = unpublish(db_path, dataset_id, gis, config, actor=actor)
+        return result._replace(note=f"not in use ({usage.summary()}); {result.note}")
+
+    review_date = next_removal_review_date(today)
+    badge_problem = _set_deprecated_badge(item)
+    sync_status = row.get("sync_status") or "unpublished"
+    note = (
+        f"kept on AGOL, still in use ({usage.summary()}). "
+        + (
+            "Marked Deprecated."
+            if badge_problem is None
+            else f"Could NOT set the Deprecated badge ({badge_problem}); "
+                 f"set it by hand on the item's Settings tab."
+        )
+        + f" Removal review on {review_date}."
+    )
+    updates: dict[str, Any] = {"agol_removal_review_date": review_date}
+    if badge_problem is not None:
+        updates["internal_notes"] = _append_note(
+            row.get("internal_notes"),
+            f"[agol] could not set the Deprecated badge: {badge_problem}",
+        )
+    inventory_manager.update_dataset(db_path, dataset_id, updates)
+    inventory_manager.append_changelog(
+        db_path,
+        timestamp=utc_now_iso(),
+        action="metadata",
+        dataset_id=dataset_id,
+        actor=actor,
+        path=row.get("file_path"),
+        field_changed="agol_removal_review_date",
+        old_value=None,
+        new_value=review_date,
+        detail=note,
+    )
+    return SyncResult(
+        dataset_id=dataset_id,
+        action="keep_deprecated",
+        sync_status_before=sync_status,
+        sync_status_after=sync_status,
+        agol_item_id=agol_item_id,
+        note=note,
+    )
+
+
+def snooze_removal_review(
+    db_path: Path,
+    dataset_id: str,
+    *,
+    actor: str,
+    reason: str | None = None,
+    today: Any = None,
+) -> str:
+    """Move a kept layer's removal review to the next review date.
+
+    The "snooze for another six months" half of the review. Catalogue
+    only: AGOL is not contacted. Returns the new date. Raises
+    :class:`AgolError` if the row is not a deprecated dataset whose
+    layer is being kept.
+    """
+    from datetime import date
+
+    from . import inventory_manager
+
+    row = inventory_manager.get_dataset(db_path, dataset_id)
+    if row is None:
+        raise AgolError(f"dataset_id {dataset_id!r} not in catalogue")
+    if not is_kept_deprecated(row):
+        raise AgolError(
+            f"dataset {dataset_id!r} is not a deprecated dataset with a "
+            f"layer kept on AGOL; there is no removal review to snooze"
+        )
+    old = str(row["agol_removal_review_date"])
+    start = today or date.today()
+    try:
+        start = max(start, date.fromisoformat(old[:10]))
+    except ValueError:
+        pass
+    new = next_removal_review_date(start)
+    inventory_manager.update_dataset(
+        db_path, dataset_id, {"agol_removal_review_date": new},
+    )
+    inventory_manager.append_changelog(
+        db_path,
+        timestamp=utc_now_iso(),
+        action="metadata",
+        dataset_id=dataset_id,
+        actor=actor,
+        path=row.get("file_path"),
+        field_changed="agol_removal_review_date",
+        old_value=old,
+        new_value=new,
+        detail=(
+            f"removal review snoozed to {new}"
+            + (f": {reason}" if reason else "")
+        ),
+    )
+    return new
 
 
 def try_auto_remove(
@@ -2662,8 +2915,13 @@ def try_auto_remove(
     failure the row keeps its ``agol_item_id``, so the next
     ``y2y agol-sync reconcile`` retries the removal.
 
-    Returns the ``SyncResult`` from :func:`unpublish` (check its
-    ``error``), or ``None`` when nothing was attempted or AGOL could
+    A deprecated dataset whose layer is still in use is not deleted:
+    it is kept with the Deprecated badge until the next removal review
+    (:func:`retire_from_agol`).
+
+    Returns the ``SyncResult`` from :func:`retire_from_agol` (check
+    its ``error``; ``action`` is ``'keep_deprecated'`` when the layer
+    was kept), or ``None`` when nothing was attempted or AGOL could
     not be reached.
     """
     from . import agol_config, inventory_manager
@@ -2707,7 +2965,7 @@ def try_auto_remove(
         return None
 
     try:
-        return unpublish(db_path, dataset_id, gis, config, actor=actor)
+        return retire_from_agol(db_path, dataset_id, gis, config, actor=actor)
     except Exception as exc:
         _audit(
             f"AGOL removal attempt after {trigger} failed: {exc}. Row "
@@ -3861,6 +4119,7 @@ def unpublish(
         "agol_published_at": None,
         "last_synced_at": None,
         "sync_status": "unpublished",
+        "agol_removal_review_date": None,
     }
     if warnings:
         updates["internal_notes"] = _append_note(
@@ -3952,15 +4211,23 @@ def reconcile_bidirectional(
     actor: str,
     reports_dir: Path,
     dry_run: bool = False,
+    today: Any = None,
 ) -> ReconcileReport:
     """Bidirectional AGOL ↔ catalogue reconciliation.
 
-    First removes retired rows from AGOL: every ``deprecated`` or
-    ``tombstoned`` row that still has an ``agol_item_id`` is
-    unpublished (service + linked source deleted, link cleared; the
-    catalogue row, and for deprecated rows the library file, stay).
-    Outcome bucket ``removed_retired``, or ``remove_failed`` when AGOL
-    refused the deletion (link kept, retried next run).
+    First deals with retired rows still on AGOL
+    (:func:`retire_from_agol`). A ``tombstoned`` row's item is deleted.
+    A ``deprecated`` row's item is deleted when nothing uses it,
+    otherwise kept with the Deprecated badge until the next removal
+    review. Outcome buckets: ``removed_retired``, ``kept_deprecated``,
+    or ``remove_failed`` when AGOL refused a deletion (link kept,
+    retried next run).
+
+    Then lists the kept layers. One whose review date has arrived goes
+    in ``removal_review_due`` with its current use, for the steward to
+    delete (``y2y agol-sync unpublish``) or snooze; it is listed on
+    every run until one of the two is done. The others go in
+    ``kept_waiting``. Nothing is changed for either.
 
     Then iterates every ``status='active'`` row and handles it based
     on its current ``sync_status``:
@@ -4026,6 +4293,7 @@ def reconcile_bidirectional(
         buckets[outcome.bucket] = buckets.get(outcome.bucket, 0) + 1
 
     # --- retired rows still on AGOL: remove them ---------------------
+    just_kept: set[str] = set()
     for row in rows_due_for_removal(db_path):
         did = row["dataset_id"]
         title = row.get("title") or ""
@@ -4039,11 +4307,17 @@ def reconcile_bidirectional(
                 note=(
                     f"dry-run: would remove AGOL item "
                     f"{row.get('agol_item_id')!r} ({why})"
+                    if row.get("status") == "tombstoned" else
+                    f"dry-run: would check whether AGOL item "
+                    f"{row.get('agol_item_id')!r} is still in use, then "
+                    f"delete it or keep it marked Deprecated ({why})"
                 ),
             ))
             continue
         try:
-            result = unpublish(db_path, did, gis, config, actor=actor)
+            result = retire_from_agol(
+                db_path, did, gis, config, actor=actor, today=today,
+            )
         except Exception as exc:
             # unpublish() failed before it could record anything
             # (e.g. AGOL unreachable). The link is untouched; the
@@ -4059,8 +4333,51 @@ def reconcile_bidirectional(
             dataset_id=did, title=title,
             sync_status_before=status,
             sync_status_after=result.sync_status_after,
-            bucket="remove_failed" if result.error else "removed_retired",
+            bucket=(
+                "remove_failed" if result.error
+                else "kept_deprecated" if result.action == "keep_deprecated"
+                else "removed_retired"
+            ),
             note=f"{why}; {result.note}",
+        ))
+        if result.action == "keep_deprecated":
+            just_kept.add(did)
+
+    # --- deprecated layers kept on AGOL: is a review due? ------------
+    # Read-only, so it runs in dry-run mode too.
+    for row in rows_kept_deprecated(db_path):
+        did = row["dataset_id"]
+        if did in just_kept:
+            continue  # already reported above
+        status = row.get("sync_status") or "unpublished"
+        review_date = row.get("agol_removal_review_date")
+        if not is_removal_review_due(row, today):
+            _record(ReconcileOutcome(
+                dataset_id=did, title=row.get("title") or "",
+                sync_status_before=status, sync_status_after=status,
+                bucket="kept_waiting",
+                note=f"marked Deprecated; removal review on {review_date}",
+            ))
+            continue
+        try:
+            from . import agol_usage
+            item = gis.content.get(row["agol_item_id"])
+            use = (
+                "the AGOL item no longer exists"
+                if item is None
+                else agol_usage.check_usage(gis, item).summary()
+            )
+        except Exception as exc:
+            use = f"current use could not be checked ({exc})"
+        _record(ReconcileOutcome(
+            dataset_id=did, title=row.get("title") or "",
+            sync_status_before=status, sync_status_after=status,
+            bucket="removal_review_due",
+            note=(
+                f"review was due {review_date}. Now: {use}. Delete it with "
+                f"`y2y agol-sync unpublish {did}`, or keep it until the "
+                f"next review with `y2y snooze {did}`."
+            ),
         ))
 
     for row in rows:
@@ -4288,11 +4605,14 @@ _RECONCILE_BUCKET_ORDER: tuple[str, ...] = (
     "remove_failed",
     "push_failed",
     "error_retry_failed",
+    "removal_review_due",
     "pulled_flag",
     "removed_retired",
+    "kept_deprecated",
     "pushed",
     "error_retry_ok",
     "clean_confirmed",
+    "kept_waiting",
     "skipped",
 )
 
@@ -4301,6 +4621,12 @@ _RECONCILE_BUCKET_HEADINGS: dict[str, str] = {
         "Removal from AGOL failed (deprecated / tombstoned, still live)",
     "removed_retired":
         "Removed from AGOL (deprecated / tombstoned)",
+    "removal_review_due":
+        "Deprecated layers still on AGOL: delete or snooze (review due)",
+    "kept_deprecated":
+        "Kept on AGOL marked Deprecated (still in use)",
+    "kept_waiting":
+        "Deprecated layers kept on AGOL until their removal review",
     "push_failed":
         "Push failed (pending_push → error)",
     "error_retry_failed":

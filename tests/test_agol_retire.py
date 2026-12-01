@@ -10,6 +10,7 @@ All AGOL access is mocked. Nothing here contacts ArcGIS Online.
 
 from __future__ import annotations
 
+from datetime import date
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -51,8 +52,14 @@ def _fake_gis(*, delete_error: Exception | None = None, delete_returns=True):
         service_item.delete.side_effect = delete_error
     else:
         service_item.delete.return_value = delete_returns
+    # Not in use, so a deprecated dataset's layer is deleted: no web
+    # map in the organisation and no requests in the last six months.
+    service_item.url = "https://services.arcgis.com/org/arcgis/rest/services/svc/FeatureServer"
+    service_item.content_status = ""
+    service_item.usage.return_value = {"data": []}
     gis = MagicMock()
     gis.content.get.return_value = service_item
+    gis.content.search.return_value = []
     return gis, service_item, source_item
 
 
@@ -359,7 +366,7 @@ def test_reconcile_dry_run_reports_removal_without_deleting(
 
     service_item.delete.assert_not_called()
     gis.content.get.assert_not_called()
-    assert "would remove AGOL item" in report.outcomes[0].note
+    assert "would check whether AGOL item" in report.outcomes[0].note
     fresh = inventory_manager.get_dataset(db, "ds_old")
     assert fresh["agol_item_id"] == "svc_ds_old"
     assert fresh["sync_status"] == "clean"
@@ -438,7 +445,8 @@ def test_cli_update_declined_changes_nothing(project_tree, monkeypatch) -> None:
     )
 
     assert result.exit_code != 0
-    assert "permanently deletes" in result.output
+    assert "permanently deleted" in result.output
+    assert "marked Deprecated" in result.output
     service_item.delete.assert_not_called()
     fresh = inventory_manager.get_dataset(db, "ds_old")
     assert fresh["status"] == "active"
@@ -561,3 +569,312 @@ def test_cli_unpublish_reports_failed_deletion(project_tree, monkeypatch) -> Non
     assert result.exit_code != 0
     assert "unpublish failed" in result.output
     assert inventory_manager.get_dataset(db, "ds_old")["agol_item_id"] == "svc_ds_old"
+
+
+# --- deprecated but still in use: kept, marked Deprecated ---------------
+
+
+def _web_map(item_id: str, title: str, data: dict, owner: str = "staff"):
+    web_map = MagicMock()
+    web_map.id = item_id
+    web_map.type = "Web Map"
+    web_map.title = title
+    web_map.owner = owner
+    web_map.get_data.return_value = data
+    return web_map
+
+
+def _in_use_gis(*, requests: int = 0, in_map: bool = True):
+    gis, service_item, source_item = _fake_gis()
+    service_item.id = "svc_ds_old"
+    using = _web_map("map1", "Staff map", {
+        "operationalLayers": [{"itemId": "svc_ds_old", "title": "Old"}],
+    })
+    other = _web_map("map2", "Other map", {
+        "operationalLayers": [{"itemId": "something_else"}],
+    })
+    gis.content.search.return_value = [using, other] if in_map else [other]
+    service_item.usage.return_value = {
+        "data": [{"etype": "svcusg", "num": [["1764547200000", str(requests)]]}],
+    }
+    return gis, service_item, source_item
+
+
+def _retire(project_tree, gis, config, today=date(2026, 12, 1)):
+    return agol_sync.retire_from_agol(
+        project_tree["db"], "ds_old", gis, config, actor="tester", today=today,
+    )
+
+
+def test_layer_in_a_web_map_is_kept_and_marked_deprecated(
+    project_tree, config,
+) -> None:
+    db = project_tree["db"]
+    _published_row(db, status="deprecated")
+    gis, service_item, source_item = _in_use_gis()
+
+    result = _retire(project_tree, gis, config)
+
+    service_item.delete.assert_not_called()
+    source_item.delete.assert_not_called()
+    assert service_item.content_status == "deprecated"
+    assert result.action == "keep_deprecated"
+    assert result.error is None
+    assert "'Staff map' (staff)" in result.note
+    fresh = inventory_manager.get_dataset(db, "ds_old")
+    assert fresh["agol_item_id"] == "svc_ds_old"
+    assert fresh["sync_status"] == "clean"
+    assert fresh["agol_removal_review_date"] == "2027-04-01"
+    assert agol_sync.is_kept_deprecated(fresh)
+    assert not agol_sync.is_due_for_removal(fresh)
+
+
+def test_layer_with_recent_requests_is_kept(project_tree, config) -> None:
+    db = project_tree["db"]
+    _published_row(db, status="deprecated")
+    gis, service_item, _ = _in_use_gis(requests=12, in_map=False)
+
+    result = _retire(project_tree, gis, config, today=date(2027, 5, 20))
+
+    service_item.delete.assert_not_called()
+    assert "12 request(s)" in result.note
+    fresh = inventory_manager.get_dataset(db, "ds_old")
+    assert fresh["agol_removal_review_date"] == "2027-10-01"
+
+
+def test_unused_layer_is_deleted(project_tree, config) -> None:
+    db = project_tree["db"]
+    _published_row(db, status="deprecated")
+    gis, service_item, _ = _in_use_gis(requests=0, in_map=False)
+
+    result = _retire(project_tree, gis, config)
+
+    service_item.delete.assert_called_once()
+    assert result.action == "unpublish"
+    assert "not in use" in result.note
+    fresh = inventory_manager.get_dataset(db, "ds_old")
+    assert fresh["agol_item_id"] is None
+    assert fresh["agol_removal_review_date"] is None
+
+
+@pytest.mark.parametrize("breakage", ["search", "usage", "unreadable_map"])
+def test_layer_is_kept_when_the_check_cannot_be_completed(
+    project_tree, config, breakage,
+) -> None:
+    db = project_tree["db"]
+    _published_row(db, status="deprecated")
+    gis, service_item, _ = _in_use_gis(requests=0, in_map=False)
+    if breakage == "search":
+        gis.content.search.side_effect = Exception("offline")
+    elif breakage == "usage":
+        service_item.usage.side_effect = Exception("no stats")
+    else:
+        gis.content.search.return_value[0].get_data.side_effect = Exception("x")
+
+    result = _retire(project_tree, gis, config)
+
+    service_item.delete.assert_not_called()
+    assert result.action == "keep_deprecated"
+    assert "Could not check fully" in result.note
+
+
+def test_kept_layer_records_a_refused_badge(project_tree, config) -> None:
+    db = project_tree["db"]
+    _published_row(db, status="deprecated")
+    gis, service_item, _ = _in_use_gis()
+
+    class _Refusing:
+        id = "svc_ds_old"
+        url = None
+        usage = service_item.usage
+
+        @property
+        def content_status(self):
+            return ""
+
+        @content_status.setter
+        def content_status(self, value):
+            pass  # AGOL declines silently
+
+    gis.content.get.return_value = _Refusing()
+
+    result = _retire(project_tree, gis, config)
+
+    assert "Could NOT set the Deprecated badge" in result.note
+    fresh = inventory_manager.get_dataset(db, "ds_old")
+    assert fresh["agol_removal_review_date"] == "2027-04-01"
+    assert "Deprecated badge" in fresh["internal_notes"]
+
+
+def test_tombstoned_row_is_deleted_even_when_in_use(project_tree, config) -> None:
+    db = project_tree["db"]
+    _published_row(db, status="tombstoned")
+    gis, service_item, _ = _in_use_gis(requests=50)
+
+    result = _retire(project_tree, gis, config)
+
+    service_item.delete.assert_called_once()
+    assert result.action == "unpublish"
+    gis.content.search.assert_not_called()
+
+
+@pytest.mark.parametrize(("today", "expected"), [
+    (date(2026, 12, 1), "2027-04-01"),
+    (date(2027, 3, 31), "2027-04-01"),
+    (date(2027, 4, 1), "2027-10-01"),
+    (date(2027, 10, 1), "2028-04-01"),
+])
+def test_next_removal_review_date(today, expected) -> None:
+    assert agol_sync.next_removal_review_date(today) == expected
+
+
+def test_reconcile_keeps_in_use_layer_then_waits(project_tree, config) -> None:
+    db = project_tree["db"]
+    _published_row(db, status="deprecated")
+    gis, service_item, _ = _in_use_gis()
+
+    first = _reconcile(project_tree, gis, config, today=date(2026, 12, 1))
+    assert first.counts_by_bucket == {"kept_deprecated": 1}
+
+    second = _reconcile(project_tree, gis, config, today=date(2027, 1, 5))
+    assert second.counts_by_bucket == {"kept_waiting": 1}
+    service_item.delete.assert_not_called()
+    assert "2027-04-01" in second.report_path.read_text(encoding="utf-8")
+
+
+def test_reconcile_lists_due_review_until_acted_on(project_tree, config) -> None:
+    db = project_tree["db"]
+    _published_row(
+        db, status="deprecated", agol_removal_review_date="2027-04-01",
+    )
+    gis, service_item, _ = _in_use_gis()
+
+    for today in (date(2027, 4, 1), date(2027, 4, 8)):
+        report = _reconcile(project_tree, gis, config, today=today)
+        assert report.counts_by_bucket == {"removal_review_due": 1}
+    service_item.delete.assert_not_called()
+    text = report.report_path.read_text(encoding="utf-8")
+    assert "delete or snooze" in text
+    assert "y2y agol-sync unpublish ds_old" in text
+    assert "'Staff map' (staff)" in text
+
+    # Dry run lists it too, and still changes nothing.
+    dry = _reconcile(
+        project_tree, gis, config, dry_run=True, today=date(2027, 4, 8),
+    )
+    assert dry.counts_by_bucket == {"removal_review_due": 1}
+
+
+def test_snooze_moves_review_to_next_date(project_tree, config) -> None:
+    db = project_tree["db"]
+    _published_row(
+        db, status="deprecated", agol_removal_review_date="2027-04-01",
+    )
+
+    new = agol_sync.snooze_removal_review(
+        db, "ds_old", actor="tester", reason="map owners need time",
+        today=date(2027, 4, 8),
+    )
+
+    assert new == "2027-10-01"
+    fresh = inventory_manager.get_dataset(db, "ds_old")
+    assert fresh["agol_removal_review_date"] == "2027-10-01"
+    gis, _, _ = _in_use_gis()
+    report = _reconcile(project_tree, gis, config, today=date(2027, 4, 15))
+    assert report.counts_by_bucket == {"kept_waiting": 1}
+
+
+def test_snooze_refuses_rows_that_are_not_kept(project_tree) -> None:
+    db = project_tree["db"]
+    _published_row(db)
+    with pytest.raises(agol_sync.AgolError):
+        agol_sync.snooze_removal_review(db, "ds_old", actor="tester")
+
+
+def test_unpublish_carries_out_the_deletion_and_clears_review(
+    project_tree, config,
+) -> None:
+    db = project_tree["db"]
+    _published_row(
+        db, status="deprecated", agol_removal_review_date="2027-04-01",
+    )
+    gis, service_item, _ = _in_use_gis()
+
+    agol_sync.unpublish(db, "ds_old", gis, config, actor="tester")
+
+    service_item.delete.assert_called_once()
+    fresh = inventory_manager.get_dataset(db, "ds_old")
+    assert fresh["agol_item_id"] is None
+    assert fresh["agol_removal_review_date"] is None
+
+
+def test_cli_update_reports_kept_layer(project_tree, monkeypatch) -> None:
+    db = project_tree["db"]
+    _published_row(db)
+    gis, service_item, _ = _in_use_gis()
+    _auto_push_on(monkeypatch, gis)
+
+    result = _invoke(
+        project_tree, ["update", "ds_old", "--set", "status=deprecated", "--yes"],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert "kept on ArcGIS Online, marked Deprecated" in result.output
+    service_item.delete.assert_not_called()
+    assert inventory_manager.get_dataset(db, "ds_old")["status"] == "deprecated"
+
+
+def test_cli_usage_lists_web_maps_and_requests(project_tree, monkeypatch) -> None:
+    db = project_tree["db"]
+    _published_row(db)
+    gis, service_item, _ = _in_use_gis(requests=7)
+    monkeypatch.setattr(agol_sync, "get_gis", MagicMock(return_value=gis))
+
+    result = _invoke(project_tree, ["agol-sync", "usage", "ds_old"])
+
+    assert result.exit_code == 0, result.output
+    assert "Staff map" in result.output
+    assert "Other map" not in result.output
+    assert "7" in result.output
+    assert "in use" in result.output
+    service_item.delete.assert_not_called()
+
+
+def test_cli_status_lists_kept_layers(project_tree, monkeypatch) -> None:
+    db = project_tree["db"]
+    _published_row(
+        db, status="deprecated", agol_removal_review_date="2020-04-01",
+    )
+    monkeypatch.setenv("Y2Y_AGOL_AUTO_PUSH", "false")
+
+    result = _invoke(project_tree, ["agol-sync", "status"])
+
+    assert result.exit_code == 0, result.output
+    assert "kept on AGOL" in result.output
+    assert "delete or snooze" in result.output
+
+
+def test_usage_matches_service_url_and_sums_dataframe_like_usage() -> None:
+    from pipeline import agol_usage
+
+    item = MagicMock()
+    item.id = "abc123"
+    item.url = "https://services.arcgis.com/Org/arcgis/rest/services/L/FeatureServer/"
+    by_url = _web_map("m1", "By URL", {"operationalLayers": [{
+        "url": "https://services.arcgis.com/org/ArcGIS/rest/services/L/FeatureServer/0",
+    }]})
+    scene = _web_map("m2", "Unrelated", {"operationalLayers": []})
+    scene.type = "Web Scene"
+    app = _web_map("m3", "An app", {"itemId": "abc123"})
+    app.type = "Web Mapping Application"
+    gis = MagicMock()
+    gis.content.search.return_value = [by_url, scene, app]
+
+    maps, scanned, problems = agol_usage.find_web_maps(gis, item)
+
+    assert [m.title for m in maps] == ["By URL"]
+    assert scanned == 2
+    assert problems == []
+    assert agol_usage._sum_usage([{"data": [{"num": [["1", "2"], ["2", "3"]]}]}]) == 5
+    assert agol_usage._sum_usage({"data": []}) == 0
+    assert agol_usage._sum_usage({"error": "nope"}) is None

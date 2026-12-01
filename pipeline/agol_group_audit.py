@@ -276,7 +276,13 @@ def audit_group(db_path: Path, gis: Any, config: AgolConfig) -> GroupAudit:
         row = row_by_item_id.get(item_id)
         if row is not None:
             status = row.get("status") or "active"
-            if status == "active":
+            kept = status == "deprecated" and bool(
+                row.get("agol_removal_review_date")
+            )
+            if status == "active" or kept:
+                # A deprecated dataset whose layer is still in use is
+                # kept on purpose, marked Deprecated, until its removal
+                # review; the reconcile report lists it separately.
                 tracked += 1
             else:
                 should_be_gone.append(_group_item(

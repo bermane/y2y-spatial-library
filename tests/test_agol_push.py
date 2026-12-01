@@ -2262,6 +2262,22 @@ def test_apply_content_status_no_leaves_other_statuses_alone(existing: str) -> N
     assert item.content_status == existing
 
 
+def test_apply_content_status_clears_the_pipelines_own_deprecated_badge() -> None:
+    # A re-activated dataset whose layer was kept on AGOL marked
+    # Deprecated: the row still carries its removal review date.
+    row = {"authoritative": 0, "agol_removal_review_date": "2027-04-01"}
+    item, props = _StatusItem("deprecated"), {}
+    agol_sync._apply_content_status(item, row, props)
+    assert item.set_calls == [None]
+    assert item.content_status == ""
+    assert "_warnings" not in props
+
+    row["authoritative"] = 1
+    item = _StatusItem("deprecated")
+    agol_sync._apply_content_status(item, row, props)
+    assert item.content_status == "org_authoritative"
+
+
 def test_apply_content_status_warns_when_agol_silently_declines() -> None:
     item, props = _StatusItem("", accepts=False), {}
     agol_sync._apply_content_status(item, {"authoritative": 1}, props)
