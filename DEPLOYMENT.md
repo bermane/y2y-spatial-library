@@ -10,7 +10,7 @@ detail in `COMMAND_REFERENCE.md`.
 
 | Thing | Lives in | Distributed via | In git? |
 | ----- | -------- | --------------- | ------- |
-| **Code** (`pipeline/`, tests, docs) | GitHub | `git pull` / GitHub Release | ✅ yes |
+| **Code** (`pipeline/`, tests, docs) | GitHub | GitHub Release (`scripts/update_windows.ps1`) | ✅ yes |
 | **Data** (`library/**`, `inventory/inventory.db`, `queue/**`) | one operating machine | not distributed via git | ❌ no (see `.gitignore`) |
 | **Catalogue view** (`inventory/inventory.xlsx`) | regenerated from the DB | read-only mirror (SharePoint, etc.) | ❌ no |
 | **Published layers** | ArcGIS Online | the Conservation Atlas | n/a |
@@ -133,12 +133,19 @@ mid-write**.
   prints it.
 - Every change the operator should receive is a release: bump the version, add
   an entry to `CHANGELOG.md`, merge to `main`, and tag the merge `vX.Y.Z`.
-- `main` only ever holds released code, so the operator's `git pull` (or
-  `scripts/update_windows.ps1`) always lands on a tagged version.
+- `main` may run ahead of the latest release. Pull requests can be merged to
+  `main` at any time; nothing reaches the operator until a release is tagged.
+- The operator installs releases only. `scripts/setup_windows.ps1` (first
+  install) and `scripts/update_windows.ps1` (updates) fetch the tags and check
+  out the newest `vX.Y.Z`, so the code folder sits on a detached HEAD at that
+  tag. The operator does not use `git pull`.
+- A release is a tag named exactly `vX.Y.Z`, created with GitHub Releases. The
+  scripts pick the highest version number, so do not push a `vX.Y.Z` tag for
+  code the operator should not get.
 - `0.9.x` is the pilot on the steward's machine. `1.0.0` is reserved for the
   February 2027 launch to Y2Y staff.
-- To go back to an earlier release: `git checkout vX.Y.Z`, then re-run the
-  update script.
+- To go back to an earlier release:
+  `scripts/update_windows.ps1 -Version vX.Y.Z`.
 
 ---
 
@@ -153,7 +160,7 @@ transfer** (zip / drive / shared-folder grant) in addition to the code,
 because the data isn't in git. Checklist:
 
 1. **Code** — `git clone` the repo; on Windows run
-   `scripts\setup_windows.ps1`, elsewhere `pip install -e .` into a fresh venv.
+   `scripts\setup_windows.ps1` (installs the latest release), elsewhere `pip install -e .` into a fresh venv.
 2. **Data** — one-time copy of `library/` + `inventory/inventory.db` to
    the operator's machine.
 3. **AGOL** — their own `Y2Y_AGOL_CLIENT_ID` + `y2y agol-sync login`.
