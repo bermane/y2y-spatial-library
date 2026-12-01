@@ -522,8 +522,10 @@ The style being replaced is saved first to
 written, the layer is left unchanged. There is no undo command, but the
 file holds what is needed to put the old style back by hand. A vector
 tile layer built from a package styled by attribute in ArcGIS Pro is
-refused. The catalogue row is not changed; the run is recorded in the
-changelog.
+refused. The only catalogue change is the row's sync time, moved forward
+so the next reconcile does not report the restyle as an edit made on
+AGOL (it is left alone if AGOL already held an edit that has not been
+pulled). The run is recorded in the changelog.
 
 | Option    | Description |
 | --------- | ----------- |
@@ -596,7 +598,7 @@ the rest of the reconcile is unaffected.
 
 | Option      | Description |
 | ----------- | ----------- |
-| `--dry-run` | Compute outcomes + write the report without mutating, pushing or deleting. Lists the layers that would be removed. |
+| `--dry-run` | Compute outcomes + write the report without mutating, pushing or deleting. Rows the real run would act on are counted as `would_remove` and `would_push`. |
 | `--actor`   | Changelog actor. Defaults to `$USER` (use `reconcile-cron` for scheduled runs). |
 
 ```bash

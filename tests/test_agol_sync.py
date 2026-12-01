@@ -179,6 +179,65 @@ def test_compute_item_properties_sends_no_tags_for_na_marker() -> None:
         assert agol_sync.compute_item_properties(row)["tags"] == []
 
 
+def _agol_item(**attrs) -> MagicMock:
+    item = MagicMock()
+    for name, value in attrs.items():
+        setattr(item, name, value)
+    return item
+
+
+def _sent_properties(item: MagicMock) -> dict:
+    item.update.assert_called_once()
+    return item.update.call_args.kwargs["item_properties"]
+
+
+def test_write_item_metadata_leaves_out_empty_tags_when_agol_has_none() -> None:
+    """Sending an empty tags value left one blank tag on AGOL in the
+    v0.9.0 live test, so it is not sent when there is nothing to clear."""
+    props = agol_sync.compute_item_properties({**_sample_row(), "tags": "NA"})
+    for existing in ([], [""], [" "]):
+        item = _agol_item(tags=existing, typeKeywords=[])
+        agol_sync._write_item_metadata(item, props)
+        assert "tags" not in _sent_properties(item)
+    assert props["tags"] == [], "the caller's dict is not changed"
+
+
+def test_write_item_metadata_clears_real_tags_when_catalogue_has_none() -> None:
+    props = agol_sync.compute_item_properties({**_sample_row(), "tags": "NA"})
+    item = _agol_item(tags=["rivers"], typeKeywords=[])
+    agol_sync._write_item_metadata(item, props)
+    assert _sent_properties(item)["tags"] == []
+
+
+def test_write_item_metadata_sends_real_tags_unchanged() -> None:
+    props = agol_sync.compute_item_properties(_sample_row())
+    item = _agol_item(tags=[], typeKeywords=[])
+    agol_sync._write_item_metadata(item, props)
+    assert _sent_properties(item)["tags"] == props["tags"] != []
+
+
+def test_write_item_metadata_keeps_agol_type_keywords() -> None:
+    """An update replaces the whole typeKeywords list, so AGOL's own
+    keywords (``Tiled Imagery``) have to be sent back with ours."""
+    props = agol_sync.compute_item_properties(_sample_row())
+    item = _agol_item(tags=[], typeKeywords=[
+        "Image Service", "Tiled Imagery", "Hosted Service",
+        "Y2Y", "Y2Y:category:Old Category", "Y2Y:dataset_id:ds_old",
+    ])
+    agol_sync._write_item_metadata(item, props)
+    sent = _sent_properties(item)["typeKeywords"]
+    assert sent[:3] == ["Image Service", "Tiled Imagery", "Hosted Service"]
+    assert sent[3:] == props["typeKeywords"], "stale Y2Y keywords are replaced"
+    assert len(sent) == len(set(sent))
+
+
+def test_write_item_metadata_without_readable_keywords_sends_ours() -> None:
+    props = agol_sync.compute_item_properties(_sample_row())
+    item = _agol_item(tags=None, typeKeywords=None)
+    agol_sync._write_item_metadata(item, props)
+    assert _sent_properties(item) == props
+
+
 def test_tag_comparison_treats_na_as_no_tags() -> None:
     assert agol_sync._tag_set("NA") == set() == agol_sync._tag_set([])
     assert agol_sync._tag_set("rivers;lakes") == agol_sync._tag_set(["lakes", "rivers"])
@@ -1315,7 +1374,7 @@ def test_reconcile_dry_run_does_not_mutate_catalogue(
 
     fresh = inventory_manager.get_dataset(db, "ds_dryrun")
     assert fresh["sync_status"] == "pending_push"
-    assert report.counts_by_bucket.get("skipped") == 1
+    assert report.counts_by_bucket.get("would_push") == 1
     push_mock.assert_not_called()
 
 

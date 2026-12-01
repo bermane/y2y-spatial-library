@@ -605,6 +605,59 @@ def test_restyle_backs_up_then_resets_the_style(
     assert dict(inventory_manager.get_dataset(db, "ds_test")) == before
 
 
+def _restyle_with_agol_modified(
+    project_tree, valid_gpkg_factory, monkeypatch, *, modified_ms, **row,
+) -> tuple[str | None, list[dict]]:
+    db = _published_row(project_tree, valid_gpkg_factory, **row)
+    _patch_feature_layers(monkeypatch, [(0, "esriGeometryPolygon")])
+    item = _Item("Feature Service", data={"layers": [{"id": 0}]})
+    item.modified = modified_ms
+    sym.restyle(
+        db, "ds_test", _gis_with(item),
+        library_root=project_tree["library"],
+        reports_dir=project_tree["root"] / "reports", actor="tester",
+    )
+    after = inventory_manager.get_dataset(db, "ds_test")
+    return after["last_synced_at"], [after]
+
+
+# 2026-01-01T00:00:00Z as AGOL reports it (milliseconds).
+_JAN_1_2026_MS = 1767225600000
+
+
+def test_restyle_moves_the_sync_time_so_reconcile_does_not_flag_it(
+    project_tree, valid_gpkg_factory, monkeypatch,
+) -> None:
+    synced, rows = _restyle_with_agol_modified(
+        project_tree, valid_gpkg_factory, monkeypatch,
+        modified_ms=_JAN_1_2026_MS, last_synced_at="2026-01-02T00:00:00Z",
+    )
+    assert synced > "2026-01-02T00:00:00Z"
+    assert rows[0]["sync_status"] == "clean"
+
+
+def test_restyle_keeps_the_sync_time_when_agol_already_had_a_newer_edit(
+    project_tree, valid_gpkg_factory, monkeypatch,
+) -> None:
+    """An AGOL edit nobody has pulled yet must still show up at reconcile."""
+    synced, _ = _restyle_with_agol_modified(
+        project_tree, valid_gpkg_factory, monkeypatch,
+        modified_ms=_JAN_1_2026_MS, last_synced_at="2025-12-31T00:00:00Z",
+    )
+    assert synced == "2025-12-31T00:00:00Z"
+
+
+def test_restyle_keeps_the_sync_time_of_a_row_that_is_not_clean(
+    project_tree, valid_gpkg_factory, monkeypatch,
+) -> None:
+    synced, _ = _restyle_with_agol_modified(
+        project_tree, valid_gpkg_factory, monkeypatch,
+        modified_ms=_JAN_1_2026_MS, last_synced_at="2026-01-02T00:00:00Z",
+        sync_status="pending_push",
+    )
+    assert synced == "2026-01-02T00:00:00Z"
+
+
 def test_restyle_leaves_the_layer_alone_when_the_backup_fails(
     project_tree, valid_gpkg_factory, monkeypatch,
 ) -> None:
