@@ -878,3 +878,34 @@ def test_usage_matches_service_url_and_sums_dataframe_like_usage() -> None:
     assert agol_usage._sum_usage([{"data": [{"num": [["1", "2"], ["2", "3"]]}]}]) == 5
     assert agol_usage._sum_usage({"data": []}) == 0
     assert agol_usage._sum_usage({"error": "nope"}) is None
+
+
+def test_cli_snooze_moves_a_kept_layers_removal_review(project_tree) -> None:
+    db = project_tree["db"]
+    _published_row(
+        db, status="deprecated", agol_removal_review_date="2020-04-01",
+    )
+
+    result = _invoke(project_tree, ["snooze", "ds_old", "--reason", "in use"])
+
+    assert result.exit_code == 0, result.output
+    assert "next removal review" in result.output
+    fresh = inventory_manager.get_dataset(db, "ds_old")
+    assert fresh["agol_removal_review_date"] == agol_sync.next_removal_review_date()
+    assert fresh["agol_item_id"] == "svc_ds_old"
+
+    refused = _invoke(project_tree, ["snooze", "ds_old", "--until", "2031-01-01"])
+    assert refused.exit_code != 0
+    assert "--until cannot be used" in refused.output
+
+
+def test_cli_snooze_still_refuses_a_deprecated_row_with_no_kept_layer(
+    project_tree,
+) -> None:
+    db = project_tree["db"]
+    _published_row(db, status="deprecated", agol_item_id=None)
+
+    result = _invoke(project_tree, ["snooze", "ds_old"])
+
+    assert result.exit_code != 0
+    assert "no layer" in result.output

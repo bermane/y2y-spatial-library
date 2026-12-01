@@ -37,7 +37,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from . import agol_vtpk, inventory_manager, utils
+from . import agol_vtpk, inventory_manager, update_tracking, utils
 from .validators import validate_all
 
 _SPATIAL_SUFFIXES: tuple[str, ...] = (".gpkg", ".tif", ".tiff")
@@ -72,6 +72,9 @@ class ReconcileResult(NamedTuple):
     vtpk_stale: list[Finding]
     vtpk_orphan: list[Finding]
     deep: bool
+    # Datasets due for an update. A reminder for the steward, not a
+    # finding: it is not part of ``total_findings``.
+    updates: update_tracking.UpdateCheck
 
     @property
     def total_findings(self) -> int:
@@ -293,6 +296,10 @@ def reconcile(
                 )
             vtpk_orphan.append(Finding(did, rel_vtpk, reason))
 
+    # Update reminders. Read after the pass above, so rows reflect any
+    # auto-refresh. See pipeline/update_tracking.py.
+    updates = update_tracking.check(db_path)
+
     report_path = _write_report(
         reports_dir=reports_dir,
         library_root=library_root,
@@ -309,6 +316,7 @@ def reconcile(
         vtpk_stale=vtpk_stale,
         vtpk_orphan=vtpk_orphan,
         deep=deep,
+        updates=updates,
     )
 
     return ReconcileResult(
@@ -325,6 +333,7 @@ def reconcile(
         vtpk_stale=vtpk_stale,
         vtpk_orphan=vtpk_orphan,
         deep=deep,
+        updates=updates,
     )
 
 
@@ -424,6 +433,7 @@ def _write_report(
     vtpk_stale: list[Finding],
     vtpk_orphan: list[Finding],
     deep: bool,
+    updates: update_tracking.UpdateCheck,
 ) -> Path:
     mode = "deep" if deep else "fast"
     timestamp_safe = utils.utc_now_compact()
@@ -449,6 +459,7 @@ def _write_report(
         f"- VTL rows missing a VTPK: {len(vtpk_missing)}",
         f"- VTL rows with a stale VTPK: {len(vtpk_stale)}",
         f"- Orphan VTPKs (file on disk, no matching VTL row): {len(vtpk_orphan)}",
+        f"- Updates due (reminder): {len(updates.due)}",
         "",
     ]
 
@@ -485,6 +496,7 @@ def _write_report(
         "steward decides delete vs. switch target back)",
         vtpk_orphan,
     )
+    lines.extend(update_tracking.render_markdown(updates))
 
     report_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return report_path

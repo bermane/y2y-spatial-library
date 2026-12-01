@@ -87,6 +87,10 @@ COLUMNS: list[tuple[str, str]] = [
     ("data_steward", "local_required"),
     ("temporal_start", "local_optional"),
     ("temporal_end", "local_optional"),
+    # Pre-filled ``NA`` (no update schedule); the steward changes it to
+    # quarterly, biannually or annually. The review date is worked out
+    # at approve. See pipeline/update_tracking.py.
+    ("update_frequency", "local_required"),
     ("notes", "local_optional"),
     # 4. grey: pipeline-filled (steward-chosen order, 2026-11-24):
     #    dates, then the file as it arrived (source_*), then the file

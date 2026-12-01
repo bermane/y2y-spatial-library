@@ -9,7 +9,7 @@ how-to see `README.md`.
 
 1. [Environment & invocation](#1-environment--invocation)
 2. [Ingest](#2-ingest)
-3. [Lifecycle: update / rename / refresh / tombstone](#3-lifecycle)
+3. [Lifecycle: update / rename / refresh / snooze / tombstone](#3-lifecycle)
 4. [Reconcile (filesystem)](#4-reconcile-filesystem)
 5. [Export](#5-export)
 6. [AGOL setup: login / init-categories](#6-agol-setup)
@@ -92,8 +92,9 @@ Two phases of one command:
 **Review-sheet fields** you fill before approve: `title`, `summary`,
 `description`, `category`, `subcategory` (Species only), `tags`,
 `terms_of_use`, `acknowledgements`, `data_steward`, `agol_format`,
-`authoritative`, and `ready` (set to `TRUE`). `agol_format` is pre-filled
-from the format and `authoritative` is pre-filled `yes`. `category` is
+`authoritative`, `update_frequency`, and `ready` (set to `TRUE`).
+`agol_format` is pre-filled from the format, `authoritative` is pre-filled
+`yes` and `update_frequency` is pre-filled `NA`. `category` is
 guessed from the file name and is often empty. `target_filename` and
 `status` are pre-filled. For a raster, also fill `classification`
 (`continuous` or `categorical`). Optional: `temporal_start`,
@@ -127,6 +128,10 @@ in this order, with `_validation_error` right after `ready`:
   "Authoritative" badge at push; `no` removes it.
 - `temporal_start` / `temporal_end`: the period the data covers, as
   `YYYY`, `YYYY-MM` or `YYYY-MM-DD`. Leave empty if it does not apply.
+- `update_frequency`: how often the dataset is expected to be updated:
+  `quarterly`, `biannually` or `annually`. The cell cannot be empty.
+  Leave the pre-filled `NA` (any letter case) if no updates are expected.
+  Reviews come up on fixed dates, listed under `y2y reconcile` (§4).
 - `agol_item_id`: leave empty. It is filled in when the dataset is
   published.
 
@@ -165,7 +170,8 @@ Update non-locked metadata fields. Repeat `--set` per field.
 `description`, `tags` (`;`-delimited, or `NA` for none), `terms_of_use`,
 `acknowledgements`, `agol_item_id`, `internal_notes`, `agol_format`,
 `authoritative` (`yes` / `no`), `temporal_start`, `temporal_end`
-(`YYYY`, `YYYY-MM` or `YYYY-MM-DD`; empty clears). `agol_item_id` is
+(`YYYY`, `YYYY-MM` or `YYYY-MM-DD`; empty clears), `update_frequency`
+(`NA`, `quarterly`, `biannually` or `annually`). `agol_item_id` is
 normally filled by the push; set it by hand only before
 `y2y agol-sync adopt`.
 
@@ -173,6 +179,12 @@ Rejected: locked columns (`checksum_sha256`, `size_bytes`, `mtime`,
 `library_crs`, `geographic_extent_bbox` — only `refresh` changes these) and
 movement-bound columns (`file_path`, `category`, `subcategory` — use
 `rename`). `status='tombstoned'` is rejected here — use `tombstone`.
+
+**Update schedule.** Changing `update_frequency` puts the dataset on
+that frequency's next review date (§4); `NA` takes it off the schedule.
+The review date itself (`next_update_due`) is kept by the pipeline and
+cannot be set here: use `y2y snooze`. `update_frequency` stays in the
+catalogue, so changing only it does not push anything to AGOL.
 
 **Deprecating takes the layer off AGOL, unless it is still in use.**
 `--set status=deprecated` on a published dataset warns you, asks for
@@ -198,6 +210,8 @@ y2y update ds_01ABC --set tags="caribou;telemetry" --set data_steward="Ethan"
 y2y update ds_01ABC --set agol_format=vector-tile-layer
 y2y update ds_01ABC --set tags=NA --set authoritative=no
 y2y update ds_01ABC --set temporal_start=2020 --set temporal_end=2020
+y2y update ds_01ABC --set update_frequency=annually    # review every 1 April
+y2y update ds_01ABC --set update_frequency=NA          # no more updates expected
 y2y update ds_01ABC --set status=deprecated     # off AGOL, unless still in use
 y2y update ds_01ABC --set status=active         # publishes it again (new item)
 ```
@@ -232,8 +246,42 @@ recomputed values, rebuilt overviews). Recomputes checksum / size /
 mtime / crs / bbox from disk. Refuses if the file no longer passes
 canonical validators. No-op when nothing changed.
 
+If the dataset was due for an update (see `y2y snooze`), the refresh
+counts as that update and the dataset moves to its next review date.
+
 ```bash
 y2y refresh ds_01ABC
+```
+
+### `y2y snooze`
+
+```
+y2y snooze [--until DATE] [--reason TEXT] [--actor TEXT] DATASET_ID
+```
+
+Move a dataset's update reminder to its next review date. Use it when
+`y2y reconcile` lists a dataset under "Updates due" and there is nothing
+new to bring in yet. Only `next_update_due` changes, with a changelog
+entry. Nothing is sent to AGOL.
+
+| Option     | Description |
+| ---------- | ----------- |
+| `--until`  | Snooze to this date (`YYYY-MM-DD`, after today) instead of the next review date. |
+| `--reason` | Optional reason recorded in the changelog. |
+| `--actor`  | Changelog actor. Defaults to `$USER`. |
+
+Refused for a dataset with no update schedule (`update_frequency` is
+`NA`) and for one that is deprecated or tombstoned.
+
+**Deprecated layers kept on AGOL.** The one exception: a deprecated
+dataset whose layer was kept on AGOL because it was still in use. When
+`y2y agol-sync reconcile` lists it under "delete or snooze",
+`y2y snooze <id>` keeps the layer until the next removal review
+(1 April or 1 October). `--until` does not apply there.
+
+```bash
+y2y snooze ds_01ABC                          # ask again at the next review date
+y2y snooze ds_01ABC --until 2027-06-01 --reason "2026 edition due in May"
 ```
 
 ### `y2y tombstone`
@@ -288,6 +336,33 @@ markdown report to `reports/reconcile_<ts>_<mode>.md`.
 (deep-mode ghost+orphan checksum pairs), auto-resolved drift (content
 changed but still canonical — snapshot auto-refreshed), and VTPK
 invariants (missing / stale / orphan).
+
+**Updates due (reminder).** Datasets with an `update_frequency` are
+reviewed on fixed dates, the same for every dataset, so they come up
+together:
+
+| `update_frequency` | Review dates |
+| ------------------ | ------------ |
+| `quarterly`  | 1 January, 1 April, 1 July, 1 October |
+| `biannually` | 1 April, 1 October |
+| `annually`   | 1 April |
+
+From a review date on, the report's "Updates due" section lists each
+dataset to review until you deal with it, and a second section lists
+those coming up in the next 30 days. The console prints the counts.
+These are reminders, not findings. A deprecated or tombstoned dataset
+is never listed, and a dataset added within 30 days of a review date
+skips that date. For each dataset that is due, check whether newer data
+exists, then:
+
+| Situation | What to do |
+| --------- | ---------- |
+| Nothing new yet | `y2y snooze <id>` |
+| A correction to the same dataset | Edit the library file in place, then `y2y refresh <id>`. It moves to its next review date by itself. |
+| A new edition | Ingest it as a new dataset (set its `update_frequency`), then `y2y update <old id> --set status=deprecated` |
+| No more updates expected | `y2y update <id> --set update_frequency=NA` |
+
+Reconcile's own automatic refresh never moves a review date.
 
 **Mutations:** drift on still-canonical files auto-refreshes the
 snapshot (changelog `refresh`); renames apply only with
@@ -803,6 +878,14 @@ y2y update ds_01ABC --set summary="Revised" --set tags="a;b;c"
 # ingest the new edition as its own dataset, then retire the old one
 y2y update ds_01OLD --set status=deprecated
 # confirms, then removes the old layer from AGOL; file + row are kept
+```
+
+### Handle a dataset that is due for an update
+```bash
+y2y reconcile                                # report lists it under "Updates due"
+y2y snooze ds_01ABC                          # nothing new yet: ask again at the next review date
+# or, after editing the library file in place:
+y2y refresh ds_01ABC                         # moves to its next review date
 ```
 
 ### Resolve AGOL-side edits

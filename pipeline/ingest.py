@@ -43,7 +43,7 @@ from pyproj import Transformer
 
 from . import (
     agol_vtpk, inventory_manager, pending_sheet, source_formats,
-    steward_fields, taxonomy, transformations, utils,
+    steward_fields, taxonomy, transformations, update_tracking, utils,
 )
 from .source_formats import (
     SHAPEFILE_SIDECAR_EXTS,
@@ -690,6 +690,10 @@ def _build_row(
         # optional time coverage, steward-declared
         "temporal_start": None,
         "temporal_end": None,
+        # update tracking: NA = no update schedule. The steward changes
+        # it to quarterly / biannually / annually; the first review date
+        # is set at approve.
+        "update_frequency": steward_fields.NO_UPDATES_MARKER,
         # extrinsic
         "summary": None,
         "description": None,
@@ -799,6 +803,12 @@ def _validate_declarations(row: dict[str, Any], processing_dir: Path) -> list[st
         )
     except ValueError as exc:
         errors.append(f"temporal coverage: {exc}")
+
+    # Update tracking: NA, quarterly, biannually or annually.
+    try:
+        steward_fields.parse_update_frequency(row.get("update_frequency"))
+    except ValueError as exc:
+        errors.append(str(exc))
 
     # agol_item_id is written by the first AGOL push, not by the steward.
     item_id = row.get("agol_item_id")
@@ -1066,6 +1076,14 @@ def _promote(
     )
     finalized["temporal_end"] = steward_fields.parse_temporal(
         finalized.get("temporal_end"), end=True
+    )
+    # Update tracking: the first review date for the chosen frequency.
+    frequency = steward_fields.parse_update_frequency(
+        finalized.get("update_frequency")
+    )
+    finalized["update_frequency"] = frequency
+    finalized["next_update_due"] = update_tracking.first_due(
+        frequency, added=update_tracking.today_utc(),
     )
     canonical_row = _normalize_for_insert(finalized)
 

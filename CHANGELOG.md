@@ -30,6 +30,25 @@ version that is installed.
 - Windows onboarding now installs Python 3.13, Git and the Visual C++
   Redistributable with `winget`. The python.org and git-scm.com installers
   remain as the fallback.
+- Update tracking. A new steward-filled column, `update_frequency`, in the
+  review sheet and in `inventory.xlsx`: `NA` (pre-filled, no updates expected),
+  `quarterly`, `biannually` or `annually`. The cell is required.
+- Reviews fall on fixed dates, the same for every dataset, so they come up
+  together: quarterly on 1 January, 1 April, 1 July and 1 October; biannually
+  on 1 April and 1 October; annually on 1 April. A dataset added within 30 days
+  of a review date skips that date.
+- `y2y reconcile` now reminds the steward: from a review date on, its report
+  has an "Updates due" section listing the datasets to review, plus those
+  coming up in the next 30 days. A reminder is not counted as a reconcile
+  finding. The pipeline keeps each dataset's review date in a new
+  `next_update_due` column.
+- New `y2y snooze <id>` moves a dataset to its next review date (`--until
+  YYYY-MM-DD` picks another date). `y2y refresh` on a dataset that was due does
+  the same. Neither `snooze` nor a change of `update_frequency` sends anything
+  to ArcGIS Online.
+- Migration 013 adds the two columns to an existing catalogue. A catalogue
+  created by an earlier release needs it once:
+  `python pipeline/migrations/013_update_tracking_columns.py --db <path to inventory.db>`.
 
 ## 0.9.0 - 2026-11-24
 

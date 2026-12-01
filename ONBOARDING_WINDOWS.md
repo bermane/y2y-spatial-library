@@ -453,6 +453,15 @@ about it, so leave it alone until Ethan and you decide whether to adopt or
 replace it. There is no scheduled task for this on Windows yet, so run it by
 hand.
 
+The first report also ends with **"Updates due"**. Datasets with an
+`update_frequency` are reviewed on fixed dates: 1 January, 1 April, 1 July and
+1 October for `quarterly`, 1 April and 1 October for `biannually`, and 1 April
+for `annually`. From each date on, the report lists the datasets to review.
+For each one, check whether the provider has newer data. If not, run
+`y2y snooze <id>` and it comes back at its next review date. If so, bring the
+update in: for a correction, edit the library file and run `y2y refresh <id>`;
+for a new edition, ingest it as a new dataset and deprecate the old one.
+
 The catalogue is a live SQLite database. To keep it safe:
 
 - **Pause OneDrive/SharePoint sync while running `y2y` commands**, resume after.
