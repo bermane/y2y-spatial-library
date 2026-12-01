@@ -368,7 +368,7 @@ organization until you remove it in step 6.
    To put a layer back on the default style, run
    `y2y agol-sync restyle <dataset_id>` (it asks first, and saves the style it
    replaces into `reports\`). A restyle does not make the next
-   `y2y agol-sync reconcile` flag the layer as changed on ArcGIS Online.
+   `y2y reconcile` flag the layer as changed on ArcGIS Online.
 
    If the badge is missing, see the Authoritative note in §4.
 
@@ -444,22 +444,38 @@ is only changed when a release needs it, after a backup (see below).
 **Once a week**, with OneDrive sync paused:
 
 ```powershell
-y2y reconcile                 # catalogue vs. files in the library
-y2y agol-sync reconcile       # catalogue vs. ArcGIS Online
+y2y reconcile
 ```
 
-The second command retries anything that did not publish, flags layers that
-were edited on ArcGIS Online, removes layers of retired datasets, and audits
-the Y2Y Conservation Atlas group. Each writes a report into the data folder's
-`reports\`. On a new install the group audit lists every layer already in the
-group as "not tracked"; that is expected, and it changes nothing. One of them
-is **"Y2Y Region Boundary (2013)"**, which you own and which an earlier version
+That one command is the whole weekly check. It saves a copy of the catalogue,
+compares the catalogue with the files in the library, retries anything that
+did not publish, flags layers that were edited on ArcGIS Online, removes
+layers of retired datasets, audits the Y2Y Conservation Atlas group, and lists
+the datasets due for an update. It writes ONE report into the data folder's
+`reports\`. Open it and read **"Needs your attention"** at the top; if that
+says "Nothing", you are done. There is no scheduled task for this on Windows
+yet, so run it by hand.
+
+The command checks the ArcGIS Online connection first. If it is not working,
+the command stops and changes nothing. Check the internet, run
+`y2y agol-sync login`, then run `y2y reconcile` again. If ArcGIS Online
+itself is down and you still want the other checks, run
+`y2y reconcile --local`, and run the full `y2y reconcile` once it is back.
+
+**The Atlas group.** Everything in the Y2Y Conservation Atlas group must come
+from the catalogue. The only exception is web maps (the Atlas template maps).
+A layer that someone added to the group by hand is listed in every weekly
+report until you either ingest it through `y2y` or remove it from the group;
+there is no way to mark it as accepted. The web maps themselves are not
+listed. On a new install the audit lists every layer already in the group
+this way; that is expected. One of them is
+**"Y2Y Region Boundary (2013)"**, which you own and which an earlier version
 of this pipeline published in July 2026. Your new catalogue does not know
 about it, so leave it alone until Ethan and you decide whether to adopt or
-replace it. There is no scheduled task for this on Windows yet, so run it by
-hand.
+replace it. If a catalogue dataset is ever missing from the group, the weekly
+check shares it to the group for you and says so in the report.
 
-The first report also ends with **"Updates due"**. Datasets with an
+The report also has **"Updates due"**. Datasets with an
 `update_frequency` are reviewed on fixed dates: 1 January, 1 April, 1 July and
 1 October for `quarterly`, 1 April and 1 October for `biannually`, and 1 April
 for `annually`. From each date on, the report lists the datasets to review.
@@ -473,12 +489,10 @@ The catalogue is a live SQLite database. To keep it safe:
 - **Pause OneDrive/SharePoint sync while running `y2y` commands**, resume after.
   Never let the live `inventory.db` sync mid-write.
 - **One machine only** operates the catalogue.
-- **Sync is not backup** — keep an occasional separate copy of
-  `inventory\inventory.db`, outside the synced folder:
-  ```powershell
-  mkdir C:\Y2Y\backups -Force
-  Copy-Item "$env:Y2Y_ROOT\inventory\inventory.db" "C:\Y2Y\backups\inventory_$(Get-Date -Format yyyy-MM-dd).db"
-  ```
+- **Sync is not backup.** Every `y2y reconcile` saves a dated copy of
+  `inventory.db` to `C:\Y2Y\y2y-spatial-library\backups`, outside the synced
+  folder, and keeps the newest 8. You do not need to do anything. If the
+  catalogue is ever damaged, tell Ethan before copying anything back.
 
 Full rationale is in `DEPLOYMENT.md`.
 

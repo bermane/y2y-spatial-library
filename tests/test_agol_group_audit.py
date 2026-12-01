@@ -209,7 +209,10 @@ def test_non_layer_items_are_counted_by_type_only(project_tree, _config) -> None
 
     audit = agol_group_audit.audit_group(project_tree["db"], gis, _config)
 
-    assert audit.non_layer_counts == {"Dashboard": 1, "Web Map": 2}
+    # Web maps are the Atlas template maps: listed as expected, not
+    # counted with the other non-layer items, and never a finding.
+    assert audit.non_layer_counts == {"Dashboard": 1}
+    assert [m.item_id for m in audit.web_maps] == ["m1", "m2"]
     assert audit.findings_count == 0
 
 
@@ -348,9 +351,11 @@ def test_render_markdown_lists_every_finding(project_tree, _config) -> None:
     assert "## Group audit: Y2Y Conservation Atlas" in text
     for needle in (
         "item_hand", "item_bc", "NO terms of use", "item_orphan",
-        "ds_none", "ds_lost", "ds_gone", "Web Map",
+        "ds_none", "ds_lost", "ds_gone",
     ):
         assert needle in text
+    # Only what needs fixing: the expected web map is not listed.
+    assert "map1" not in text and "Web Map" not in text
 
 
 def test_render_markdown_says_so_when_everything_agrees(
@@ -359,7 +364,8 @@ def test_render_markdown_says_so_when_everything_agrees(
     text = "\n".join(agol_group_audit.render_markdown(
         agol_group_audit.audit_group(project_tree["db"], _gis([]), _config),
     ))
-    assert "Nothing to review" in text
+    # The group and the catalogue agree: nothing to report, no section.
+    assert text == ""
 
 
 def test_reconcile_appends_group_audit_to_report(project_tree, _config) -> None:

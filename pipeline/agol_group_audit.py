@@ -13,11 +13,18 @@ both directions:
   but are not shared to the group, or whose AGOL item no longer
   exists.
 
-The audit is **read-only**. It never changes the catalogue and never
-changes anything on AGOL; it only reports. It runs as part of the
-weekly ``y2y agol-sync reconcile`` (see
-:func:`pipeline.agol_sync.reconcile_bidirectional`), which appends the
-findings to its markdown report. See DESIGN.md §15, "Group audit".
+The rule the audit enforces: the catalogue is the source of truth for
+the group. A layer belongs in the group only if the pipeline published
+it from the catalogue. Web maps are the one exception; they are the
+Atlas template maps and are listed as expected. Every other layer is a
+finding at every weekly check until it is ingested through ``y2y`` or
+removed from the group. There is no way to mark a layer as accepted.
+
+The audit itself is **read-only**. It runs as part of the weekly
+``y2y reconcile`` (see :func:`pipeline.agol_sync.reconcile_bidirectional`),
+which then shares any catalogue dataset that is missing from the group
+(:func:`pipeline.agol_sync.share_missing_to_group`) and puts the
+findings in the report. See DESIGN.md §15, "Group audit".
 
 Scope is that one group. The rest of the org's content is never
 scanned.
@@ -26,6 +33,7 @@ scanned.
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import urlparse
@@ -37,8 +45,9 @@ from .agol_config import AgolConfig
 MAX_GROUP_ITEMS = 10000
 
 # AGOL item types that are map layers (data a map can draw). Anything
-# else in the group (web maps, apps, dashboards, documents) is counted
-# by type but not flagged: it is not data the library could hold.
+# else in the group (apps, dashboards, documents) is counted by type
+# but not flagged: it is not data the library could hold. Web maps are
+# listed separately as the expected Atlas template maps.
 LAYER_ITEM_TYPES: frozenset[str] = frozenset({
     "Feature Service",
     "Feature Collection",
@@ -55,6 +64,10 @@ LAYER_ITEM_TYPES: frozenset[str] = frozenset({
     "GeoJson",
     "Stream Service",
 })
+
+# The Atlas template web maps are the only items expected in the group
+# that the pipeline did not publish.
+WEB_MAP_ITEM_TYPE = "Web Map"
 
 _DATASET_KEYWORD_PREFIX = "Y2Y:dataset_id:"
 
@@ -102,6 +115,11 @@ class GroupAudit(NamedTuple):
     not_in_group: list[CatalogueFinding]
     missing_on_agol: list[CatalogueFinding]
     unchecked: list[CatalogueFinding]
+    # Atlas template web maps: expected in the group, never a finding.
+    web_maps: Sequence[GroupItem] = ()
+    # Catalogue datasets the reconcile shared to the group in this run
+    # (filled by agol_sync.share_missing_to_group, not by audit_group).
+    shared_to_group: Sequence[CatalogueFinding] = ()
 
     @property
     def findings_count(self) -> int:
@@ -261,6 +279,7 @@ def audit_group(db_path: Path, gis: Any, config: AgolConfig) -> GroupAudit:
     pipeline_orphans: list[GroupItem] = []
     untracked_y2y: list[GroupItem] = []
     untracked_outside: list[GroupItem] = []
+    web_maps: list[GroupItem] = []
     non_layers: Counter[str] = Counter()
     group_item_ids: set[str] = set()
     tracked = 0
@@ -297,6 +316,10 @@ def audit_group(db_path: Path, gis: Any, config: AgolConfig) -> GroupAudit:
                 "published by the pipeline, but no catalogue dataset "
                 "links to it",
             ))
+            continue
+
+        if item_type == WEB_MAP_ITEM_TYPE:
+            web_maps.append(_group_item(item))
             continue
 
         if item_type not in LAYER_ITEM_TYPES:
@@ -353,6 +376,7 @@ def audit_group(db_path: Path, gis: Any, config: AgolConfig) -> GroupAudit:
         not_in_group=not_in_group,
         missing_on_agol=missing_on_agol,
         unchecked=unchecked,
+        web_maps=_by_title(web_maps),
     )
 
 
@@ -391,7 +415,19 @@ def _finding_line(finding: CatalogueFinding) -> str:
 
 
 def render_markdown(audit: GroupAudit) -> list[str]:
-    """Render the audit as markdown lines for the reconcile report."""
+    """Render the audit as markdown lines for the reconcile report.
+
+    Only what there is to report: a count or section with nothing in
+    it is left out, and when the group and the catalogue agree no
+    lines are returned at all.
+    """
+    nothing = (
+        audit.error is None and audit.findings_count == 0
+        and not audit.unchecked and not audit.shared_to_group
+        and not audit.truncated
+    )
+    if nothing:
+        return []
     lines: list[str] = [f"## Group audit: {audit.group_name}", ""]
 
     if audit.error:
@@ -404,44 +440,56 @@ def render_markdown(audit: GroupAudit) -> list[str]:
         return lines
 
     lines.extend([
-        ("Read-only comparison of the group with the catalogue. Nothing "
-        "below was changed."),
-        "",
-        f"- {audit.group_item_count:3d}  items shared to the group",
-        f"- {audit.tracked_count:3d}  tracked by an active catalogue dataset",
-        f"- {len(audit.untracked_y2y):3d}  untracked layers hosted by Y2Y",
-        (f"- {len(audit.untracked_outside):3d}  untracked layers from "
-        f"outside providers"),
-        (f"- {len(audit.pipeline_orphans):3d}  pipeline-published layers "
-        f"with no catalogue dataset"),
-        (f"- {len(audit.should_be_gone):3d}  layers of deprecated or "
-        f"tombstoned datasets"),
-        (f"- {sum(audit.non_layer_counts.values()):3d}  items that are not "
-        f"layers (not flagged)"),
-        (f"- {len(audit.not_in_group):3d}  catalogue datasets on AGOL but "
-        f"not in the group"),
-        (f"- {len(audit.missing_on_agol):3d}  catalogue datasets whose AGOL "
-        f"item is gone"),
+        ("The catalogue is the source of truth for this group. A layer "
+        "belongs here only if `y2y` published it from the catalogue. "
+        "The Atlas template web maps are the one exception."),
         "",
     ])
+    counts = [
+        (len(audit.shared_to_group),
+         "catalogue datasets shared to the group by this run"),
+        (len(audit.untracked_y2y),
+         "layers hosted by Y2Y that are not in the catalogue"),
+        (len(audit.untracked_outside),
+         "layers from outside providers that are not in the catalogue"),
+        (len(audit.pipeline_orphans),
+         "pipeline-published layers with no catalogue dataset"),
+        (len(audit.should_be_gone),
+         "layers of deprecated or tombstoned datasets"),
+        (len(audit.not_in_group),
+         "catalogue datasets still not in the group"),
+        (len(audit.missing_on_agol),
+         "catalogue datasets whose AGOL item is gone"),
+    ]
+    lines.extend(f"- {n:3d}  {label}" for n, label in counts if n)
+    lines.append("")
     if audit.truncated:
         lines.extend([
             (f"_Warning: the group listing reached the {MAX_GROUP_ITEMS}-item "
             f"limit, so this audit may be incomplete._"),
             "",
         ])
-    if audit.findings_count == 0 and not audit.unchecked:
+
+    if audit.shared_to_group:
         lines.extend([
-            "_The group and the catalogue agree. Nothing to review._",
+            "### Shared to the group by this run",
+            "",
+            ("These catalogue datasets were on AGOL but not in the group. "
+            "The reconcile shared each one to the group. Nothing more to "
+            "do."),
+            "",
+            *[_finding_line(f) for f in audit.shared_to_group],
             "",
         ])
-
     if audit.not_in_group:
         lines.extend([
-            "### Catalogue datasets on AGOL but not in the group",
+            "### Catalogue datasets still not in the group",
             "",
-            ("These should always be shared to the group. Share the item "
-            "to the group on AGOL, or re-run `y2y agol-sync push <id>`."),
+            ("Every catalogue dataset on AGOL must be in the group. A "
+            "normal run shares these automatically, so one listed here "
+            "could not be shared (the reason is on its line) or this "
+            "was a dry run. Run `y2y reconcile` again, or "
+            "`y2y agol-sync push <id>`."),
             "",
             *[_finding_line(f) for f in audit.not_in_group],
             "",
@@ -459,22 +507,25 @@ def render_markdown(audit: GroupAudit) -> list[str]:
         ])
     if audit.untracked_y2y:
         lines.extend([
-            "### Untracked layers hosted by Y2Y",
+            "### Layers hosted by Y2Y that are not in the catalogue",
             "",
-            ("In the group, but not in the catalogue. Decide for each: "
-            "ingest it into the library, link it to an existing dataset, "
-            "or remove it from the group."),
+            ("These were added to the group by hand. For each one, either "
+            "ingest the data through `y2y` so the catalogue publishes "
+            "it, or remove the layer from the group. Each stays on this "
+            "list every week until one of those is done."),
             "",
             *[_item_line(e) for e in audit.untracked_y2y],
             "",
         ])
     if audit.untracked_outside:
         lines.extend([
-            "### Untracked layers from outside providers",
+            "### Layers from outside providers that are not in the catalogue",
             "",
-            ("In the group, but the data lives on another organisation's "
-            "server. Check the terms of use before copying any of these "
-            "into the library."),
+            ("These were added to the group by hand, and the data lives "
+            "on another organisation's server. For each one, either "
+            "bring it into the catalogue through `y2y` or remove it from "
+            "the group. Check the terms of use first. Each stays on "
+            "this list every week until one of those is done."),
             "",
             *[_item_line(e, show_license=True)
               for e in audit.untracked_outside],
@@ -508,14 +559,6 @@ def render_markdown(audit: GroupAudit) -> list[str]:
             "### Could not be checked",
             "",
             *[_finding_line(f) for f in audit.unchecked],
-            "",
-        ])
-    if audit.non_layer_counts:
-        lines.extend([
-            "### Items that are not layers (counted only)",
-            "",
-            *[f"- {n:3d}  {item_type}"
-              for item_type, n in audit.non_layer_counts.items()],
             "",
         ])
     return lines

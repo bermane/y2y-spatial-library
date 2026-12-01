@@ -1936,33 +1936,8 @@ def test_push_target_switch_handles_missing_agol_item(
 
 
 # ----------------------------------------------------------------------------
-# Sharing override
+# Sharing
 # ----------------------------------------------------------------------------
-
-def test_push_sharing_override_private(
-    project_tree, _config_no_cache, valid_gpkg_factory,
-) -> None:
-    db = project_tree["db"]
-    valid_gpkg_factory("v.gpkg", dest_dir=project_tree["library"] / "Water")
-    row = _full_row(dataset_id="ds_test", file_path="Water/v.gpkg")
-    inventory_manager.insert_dataset(db, row)
-    gis = _make_gis()
-
-    agol_sync.push(
-        db, "ds_test", gis, _config_no_cache,
-        library_root=project_tree["library"], actor="tester",
-        cache_dir=project_tree["root"] / ".y2y",
-        sharing_override="private",
-    )
-
-    # The published item should have sharing_level=PRIVATE.
-    published = gis.content.add.return_value
-    # Note: the .publish() returns a new Item; that's what gets sharing
-    # applied. Find that via the side_effect chain.
-    # Simpler check: gis.groups.search should NOT have been called
-    # (no group lookup when sharing is private).
-    gis.groups.search.assert_not_called()
-
 
 def test_push_sharing_default_adds_conservation_atlas_group(
     project_tree, _config_no_cache, valid_gpkg_factory,

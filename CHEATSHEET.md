@@ -34,10 +34,12 @@ y2y update <id> --set status=deprecated                # retire: off AGOL unless
 y2y tombstone <id> --reason "…"                        # soft-delete + erase file, off AGOL
 ```
 
-### Check integrity
+### Weekly check
 ```powershell
-y2y reconcile                # fast: catalogue ↔ filesystem, and lists datasets due for an update
-y2y reconcile --deep         # recompute checksums
+y2y reconcile                # everything: files, AGOL sync, Atlas group audit, updates due. One report.
+y2y reconcile --deep         # same, and recompute checksums
+y2y reconcile --dry-run      # change nothing; the report shows what a normal run would do
+y2y reconcile --local        # skip the AGOL steps (only when AGOL is down)
 y2y export-xlsx              # re-render inventory.xlsx (usually automatic)
 y2y migrate --status         # is the catalogue up to date? (updates are automatic)
 ```
@@ -49,7 +51,6 @@ y2y agol-sync push <id> [--dry-run]          # publish/update one row
 y2y agol-sync push --all-unpublished         # initial bulk publish of the backlog
 y2y agol-sync push --all-dirty               # push every pending_push row
 y2y agol-sync restyle <id>                   # reset one layer to the default style (backs up the old one)
-y2y agol-sync reconcile                      # weekly: push pending, flag drift, remove retired, audit the Atlas group
 ```
 
 ### Resolve AGOL drift
@@ -66,7 +67,8 @@ y2y agol-sync unpublish <id>       # take an active dataset off AGOL; keep row
 **`agol_format`:** `feature-layer` (vector) · `imagery-layer` (raster) · `vector-tile-layer` (vector + VTPK)
 **Which one:** `feature-layer` if staff query, filter, edit or download it. Consider `vector-tile-layer` for backdrops, or large layers (around 100 MB and up, see `source_size_mb`; a guide, not a rule) that are mostly viewed. Tiles cost far fewer credits to store.
 **Auto-sync:** edits & approvals publish to AGOL straight away when logged in. Tombstoning deletes the layer from AGOL (asks first). Deprecating deletes it only if nothing uses it; otherwise it stays, marked Deprecated, until the 1 April / 1 October review (delete with `agol-sync unpublish`, or `y2y snooze`).
-**Weekly:** `y2y reconcile`, then `y2y agol-sync reconcile`. Keep a copy of `inventory\inventory.db` outside OneDrive.
+**Weekly:** `y2y reconcile`. Read "Needs your attention" at the top of the report. If AGOL is not connected it stops and changes nothing: fix the login and run it again. Each run saves a copy of `inventory.db` to `C:\Y2Y\y2y-spatial-library\backups` (newest 8 kept).
+**Atlas group:** every layer in the group must come from the catalogue. Web maps are the only exception. A layer added by hand is listed in every weekly report until it is ingested through `y2y` or removed from the group.
 **Update reviews:** 1 Jan, 1 Apr, 1 Jul, 1 Oct (quarterly) · 1 Apr, 1 Oct (biannually) · 1 Apr (annually). For each dataset under "Updates due" in the reconcile report: `y2y snooze <id>`, or bring in the update (correction: edit the file + `y2y refresh <id>`; new edition: ingest it, then deprecate the old one).
 
 > **Tip:** `y2y <command> --help` shows every option. First-time AGOL setup: `y2y agol-sync login` then `y2y agol-sync init-categories` (see reference doc §5).

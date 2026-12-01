@@ -136,12 +136,12 @@
     <li><a href="#s1">Environment &amp; invocation</a></li>
     <li><a href="#s2">Ingest</a></li>
     <li><a href="#s3">Lifecycle: update / rename / refresh / snooze / tombstone</a></li>
-    <li><a href="#s4">Reconcile (filesystem)</a></li>
+    <li><a href="#s4">Reconcile (the weekly check)</a></li>
     <li><a href="#s5">Export</a></li>
     <li><a href="#s6">AGOL setup: login / init-categories</a></li>
     <li><a href="#s7">AGOL: status</a></li>
     <li><a href="#s8">AGOL: push</a></li>
-    <li><a href="#s9">AGOL: reconcile (bidirectional)</a></li>
+    <li><a href="#s9">AGOL: the weekly sync and group audit</a></li>
     <li><a href="#s10">AGOL: pull</a></li>
     <li><a href="#s11">AGOL: adopt</a></li>
     <li><a href="#s12">AGOL: usage and unpublish</a></li>
@@ -228,7 +228,7 @@ C:\Y2Y\y2y-spatial-library\.venv\Scripts\Activate.ps1</pre>
   <li><strong>Not in use:</strong> its AGOL item(s) are permanently deleted. Styling saved on the layer is lost.</li>
   <li><strong>In use:</strong> the layer stays on AGOL with the <strong>Deprecated</strong> badge, and comes up in the reconcile report at the next removal review (1 April or 1 October) for you to delete or snooze. See <code>y2y agol-sync usage</code> for what uses it.</li>
 </ul>
-The library file and the catalogue row are kept either way. Answering no changes nothing. If AGOL cannot be reached, the status still changes and the next <code>y2y agol-sync reconcile</code> does the check. <code>--set status=active</code> publishes the dataset again: as a <strong>new</strong> item if the layer was deleted, on the same item if it was kept.</div>
+The library file and the catalogue row are kept either way. Answering no changes nothing. If AGOL cannot be reached, the status still changes and the next <code>y2y reconcile</code> does the check. <code>--set status=active</code> publishes the dataset again: as a <strong>new</strong> item if the layer was deleted, on the same item if it was kept.</div>
 <pre><span class="k">y2y update</span> ds_01ABC --set summary=<span class="c">"Revised text"</span>
 <span class="k">y2y update</span> ds_01ABC --set tags=<span class="c">"caribou;telemetry"</span> --set data_steward=<span class="c">"Ethan"</span>
 <span class="k">y2y update</span> ds_01ABC --set agol_format=vector-tile-layer
@@ -263,13 +263,13 @@ The library file and the catalogue row are kept either way. Answering no changes
   </tbody>
 </table>
 <p>Refused for a dataset with no update schedule (<code>update_frequency</code> is <code>NA</code>) and for one that is deprecated or tombstoned.</p>
-<p><strong>Deprecated layers kept on AGOL.</strong> The one exception: a deprecated dataset whose layer was kept on AGOL because it was still in use. When <code>y2y agol-sync reconcile</code> lists it under "delete or snooze", <code>y2y snooze &lt;id&gt;</code> keeps the layer until the next removal review (1 April or 1 October). <code>--until</code> does not apply there.</p>
+<p><strong>Deprecated layers kept on AGOL.</strong> The one exception: a deprecated dataset whose layer was kept on AGOL because it was still in use. When <code>y2y reconcile</code> lists it under "delete or snooze", <code>y2y snooze &lt;id&gt;</code> keeps the layer until the next removal review (1 April or 1 October). <code>--until</code> does not apply there.</p>
 <pre><span class="k">y2y snooze</span> ds_01ABC                          <span class="c"># ask again at the next review date</span>
 <span class="k">y2y snooze</span> ds_01ABC --until 2027-06-01 --reason <span class="c">"2026 edition due in May"</span></pre>
 
 <h3><code>y2y tombstone</code></h3>
 <pre>y2y tombstone [--reason TEXT] [--actor TEXT] [--yes] DATASET_ID</pre>
-<p>Soft-delete: set <code>status='tombstoned'</code> and delete the file. The row stays as an audit record; <code>dataset_id</code> stays reserved. Confirmation-prompted unless <code>--yes</code>. If the dataset is published on AGOL, the prompt says so and its AGOL item(s) are permanently deleted as well; if AGOL cannot be reached, the next <code>y2y agol-sync reconcile</code> removes them.</p>
+<p>Soft-delete: set <code>status='tombstoned'</code> and delete the file. The row stays as an audit record; <code>dataset_id</code> stays reserved. Confirmation-prompted unless <code>--yes</code>. If the dataset is published on AGOL, the prompt says so and its AGOL item(s) are permanently deleted as well; if AGOL cannot be reached, the next <code>y2y reconcile</code> removes them.</p>
 <table>
   <thead><tr><th>Option</th><th>Description</th></tr></thead>
   <tbody>
@@ -281,18 +281,29 @@ The library file and the catalogue row are kept either way. Answering no changes
 <pre><span class="k">y2y tombstone</span> ds_01ABC --reason <span class="c">"superseded by 2025 update"</span></pre>
 <div class="note"><strong>Auto-sync:</strong> <code>update</code>/<code>rename</code>/<code>refresh</code> on a published row auto-mark it <code>pending_push</code> and attempt a best-effort push (§8). Tombstoning a published row removes its AGOL item(s) instead. Deprecating one removes them if the layer is not in use, and otherwise keeps the layer marked Deprecated.</div>
 
-<h2 class="sec" id="s4"><span class="num">4.</span>Reconcile (filesystem)</h2>
-<pre>y2y reconcile [--deep] [--fix-renames] [--actor TEXT]</pre>
-<p>Detect drift between <code>library/</code> and the catalogue; write a timestamped report to <code>reports/reconcile_&lt;ts&gt;_&lt;mode&gt;.md</code>.</p>
+<h2 class="sec" id="s4"><span class="num">4.</span>Reconcile (the weekly check)</h2>
+<pre>y2y reconcile [--deep] [--fix-renames] [--dry-run] [--local] [--agol] [--actor TEXT]</pre>
+<p>The one weekly command. It runs every check in order and writes ONE report to <code>reports/reconcile_&lt;YYYY-MM-DD&gt;.md</code>. The report opens with a "Needs your attention" list and the files summary, then shows only what there is to report: a section that would say "none" is left out. The steps:</p>
+<ol>
+  <li><strong>Catalogue backup.</strong> Saves a dated copy of <code>inventory.db</code> to the <code>backups</code> folder inside the software folder (<code>C:\Y2Y\y2y-spatial-library\backups</code>), before anything changes. The folder is outside SharePoint and is never put in git. The newest 8 copies are kept; older ones are deleted. Nothing to set up.</li>
+  <li><strong>Files and catalogue.</strong> Compares <code>library/</code> with the catalogue (findings below).</li>
+  <li><strong>ArcGIS Online sync.</strong> Removes the layers of retired datasets, pushes pending changes, retries errors, and flags layers edited on AGOL (§9).</li>
+  <li><strong>Atlas group audit.</strong> Checks that the Y2Y Conservation Atlas group holds exactly what the catalogue published (§9).</li>
+  <li><strong>Updates due.</strong> Lists the datasets to review (below).</li>
+</ol>
+<p>The ArcGIS Online connection is checked first. If it is not working (not logged in, or AGOL can't be reached), the command stops before changing anything: no backup, no report. Fix the connection (<code>y2y agol-sync login</code>) and run it again. To run the other checks without ArcGIS Online on purpose, use <code>--local</code>.</p>
 <table>
   <thead><tr><th>Option</th><th>Description</th></tr></thead>
   <tbody>
     <tr><td><code>--deep</code></td><td>Recompute SHA-256 for every file (vs stat-only: size + mtime).</td></tr>
-    <tr><td><code>--fix-renames</code></td><td>Prompt to confirm + apply each detected rename. Implies <code>--deep</code>.</td></tr>
+    <tr><td><code>--fix-renames</code></td><td>Prompt to confirm + apply each detected rename. Implies <code>--deep</code>. Not with <code>--dry-run</code>.</td></tr>
+    <tr><td><code>--dry-run</code></td><td>Change nothing in the catalogue or on AGOL, and make no backup. The report shows what a normal run would do, including the layers it would remove.</td></tr>
+    <tr><td><code>--local</code></td><td>Skip the ArcGIS Online steps (3 and 4). The workaround when ArcGIS Online is down.</td></tr>
+    <tr><td><code>--agol</code></td><td>Run the ArcGIS Online steps on a machine where auto-push is off (<code>Y2Y_AGOL_AUTO_PUSH=false</code>). On such a machine they are skipped unless this is given. Not needed on the steward's machine.</td></tr>
     <tr><td><code>--actor</code></td><td>Changelog actor when applying fixes. Defaults to <code>$USER</code>.</td></tr>
   </tbody>
 </table>
-<p><strong>Findings:</strong> orphans (file, no row), ghosts (row, no file), drift (content changed + non-canonical), schema violations, renames (deep-mode checksum pairs), auto-resolved drift (changed but still canonical — snapshot auto-refreshed), and VTPK invariants (missing / stale / orphan).</p>
+<p><strong>File findings:</strong> orphans (file, no row), ghosts (row, no file), drift (content changed + non-canonical), schema violations, renames (deep-mode checksum pairs), auto-resolved drift (changed but still canonical — snapshot auto-refreshed), and VTPK invariants (missing / stale / orphan).</p>
 <p><strong>Updates due (reminder).</strong> Datasets with an <code>update_frequency</code> are reviewed on fixed dates, the same for every dataset, so they come up together:</p>
 <table>
   <thead><tr><th><code>update_frequency</code></th><th>Review dates</th></tr></thead>
@@ -316,7 +327,9 @@ The library file and the catalogue row are kept either way. Answering no changes
 <p><strong>Mutations:</strong> drift on still-canonical files auto-refreshes; renames apply only with <code>--fix-renames</code>. Orphans, ghosts, and schema violations surface for manual handling.</p>
 <pre><span class="k">y2y reconcile</span>
 <span class="k">y2y reconcile --deep</span>
+<span class="k">y2y reconcile --dry-run</span>
 <span class="k">y2y reconcile --fix-renames</span></pre>
+<p>To restore a backup, pause OneDrive, copy the chosen <code>backups\inventory_&lt;date&gt;.db</code> over <code>inventory\inventory.db</code>, then run <code>y2y export-xlsx</code> and <code>y2y reconcile --deep</code>.</p>
 
 <h2 class="sec" id="s5"><span class="num">5.</span>Export</h2>
 <pre>y2y export-xlsx [--out FILE]</pre>
@@ -380,7 +393,6 @@ The library file and the catalogue row are kept either way. Answering no changes
     <tr><td><code>--all-dirty</code></td><td>Push every <code>pending_push</code> row. No <code>DATASET_ID</code>.</td></tr>
     <tr><td><code>--all-unpublished</code></td><td>Push every <code>unpublished</code> row — the initial backlog publish. No <code>DATASET_ID</code>.</td></tr>
     <tr><td><code>--target</code></td><td><code>feature-layer</code> / <code>vector-tile-layer</code> / <code>imagery-layer</code>. Ad-hoc override for this invocation only. Not allowed with batch flags; for durable change use <code>y2y update</code>.</td></tr>
-    <tr><td><code>--sharing</code></td><td><code>private</code> / <code>org</code> / <code>public</code>. Overrides the default.</td></tr>
     <tr><td><code>--dry-run</code></td><td>Show the plan without contacting AGOL or mutating.</td></tr>
     <tr><td><code>--actor</code></td><td>Changelog actor. Defaults to <code>$USER</code>.</td></tr>
   </tbody>
@@ -404,40 +416,29 @@ The library file and the catalogue row are kept either way. Answering no changes
 <span class="k">y2y agol-sync push</span> ds_01ABC --dry-run             <span class="c"># preview</span>
 <span class="k">y2y agol-sync restyle</span> ds_01ABC                    <span class="c"># reset to default style</span>
 <span class="k">y2y agol-sync push</span> ds_01ABC --target vector-tile-layer
-<span class="k">y2y agol-sync push</span> ds_01ABC --sharing private
 <span class="k">y2y agol-sync push --all-unpublished</span> --dry-run    <span class="c"># preview backlog</span>
 <span class="k">y2y agol-sync push --all-unpublished</span>              <span class="c"># publish backlog</span>
 <span class="k">y2y agol-sync push --all-dirty</span>                    <span class="c"># push edited rows</span></pre>
 <div class="note"><strong>Auto-sync:</strong> with <code>Y2Y_AGOL_AUTO_PUSH=true</code> (default), catalogue edits and ingest approvals attempt an immediate best-effort push when logged in. Failures are deferred (changelog-logged, never fatal); the row waits for the next <code>reconcile</code> / <code>push --all-dirty</code>. Set <code>Y2Y_AGOL_AUTO_PUSH=false</code> to make all pushes manual.</div>
 
-<h2 class="sec" id="s9"><span class="num">9.</span>AGOL: reconcile (bidirectional)</h2>
-<pre>y2y agol-sync reconcile [--dry-run] [--actor TEXT]</pre>
-<p>First, deal with every <code>deprecated</code> or <code>tombstoned</code> row that is still linked to AGOL (the safety net for a removal that could not happen when the status changed): a tombstoned dataset's layer is deleted; a deprecated dataset's layer is deleted if nothing uses it, otherwise kept and marked Deprecated until the next removal review.</p>
+<h2 class="sec" id="s9"><span class="num">9.</span>AGOL: the weekly sync and group audit</h2>
+<p>These are steps 3 and 4 of <code>y2y reconcile</code> (§4). There is no separate command: <code>y2y agol-sync reconcile</code> was removed in 0.9.1.</p>
+<p><strong>Sync.</strong> First, deal with every <code>deprecated</code> or <code>tombstoned</code> row that is still linked to AGOL (the safety net for a removal that could not happen when the status changed): a tombstoned dataset's layer is deleted; a deprecated dataset's layer is deleted if nothing uses it, otherwise kept and marked Deprecated until the next removal review.</p>
 <p><strong>Removal reviews.</strong> On 1 April and 1 October, every deprecated layer that was kept comes up in the report under "Deprecated layers still on AGOL: delete or snooze", with the web maps that use it and its request count. It stays in every report until you do one of the two:</p>
 <pre><span class="k">y2y agol-sync unpublish</span> ds_01OLD     <span class="c"># delete the layer from AGOL</span>
 <span class="k">y2y snooze</span> ds_01OLD                  <span class="c"># keep it until the next review</span></pre>
-<p>Then, for every <code>active</code> row: push <code>pending_push</code> (failures → <code>error</code>); check <code>clean</code> rows for AGOL-side drift (item <code>modified</code> &gt; <code>last_synced_at</code>) and flag drifted ones <code>pending_pull</code>; retry <code>error</code> rows once; skip <code>unpublished</code> / <code>pending_pull</code> / <code>conflict</code>. Writes <code>reports/agol_reconcile_&lt;ts&gt;.md</code>.</p>
-<p><strong>Group audit.</strong> Each run (including <code>--dry-run</code>) also compares the Y2Y Conservation Atlas group with the catalogue and adds a "Group audit" section to the report. It is read-only: nothing is changed in the catalogue or on AGOL. It lists:</p>
+<p>Then, for every <code>active</code> row: push <code>pending_push</code> (failures → <code>error</code>); check <code>clean</code> rows for AGOL-side drift (item <code>modified</code> &gt; <code>last_synced_at</code>) and flag drifted ones <code>pending_pull</code>; retry <code>error</code> rows once; skip <code>unpublished</code> / <code>pending_pull</code> / <code>conflict</code>.</p>
+<p><strong>Group audit.</strong> The catalogue is the source of truth for the Y2Y Conservation Atlas group. A layer belongs in the group only if <code>y2y</code> published it from the catalogue. Web maps are the one exception: they are the Atlas template maps and are listed as expected. There is no way to mark any other layer as accepted. Each run (including <code>--dry-run</code>) compares the group with the catalogue and reports:</p>
 <ul>
-  <li>catalogue datasets on AGOL that are not shared to the group;</li>
+  <li><strong>Shared to the group by this run.</strong> A catalogue dataset that was on AGOL but not in the group is shared to the group automatically, and listed so you know it happened. (With <code>--dry-run</code>, or if AGOL refuses, it is listed as "still not in the group" instead.)</li>
   <li>catalogue datasets whose AGOL item no longer exists;</li>
-  <li>layers in the group that the catalogue does not track, split into those hosted by Y2Y and those from outside providers;</li>
+  <li>layers in the group that are not in the catalogue, split into those hosted by Y2Y and those from outside providers. Someone added these by hand. Each one is listed every week until it is ingested through <code>y2y</code> or removed from the group;</li>
   <li>layers published by the pipeline that no catalogue dataset links to;</li>
-  <li>layers of deprecated or tombstoned datasets (not those kept for a removal review);</li>
-  <li>a count of items that are not layers (web maps, apps, dashboards).</li>
+  <li>layers of deprecated or tombstoned datasets (not those kept for a removal review).</li>
 </ul>
-<p>If the group can't be read, the report says the audit did not run and the rest of the reconcile is unaffected.</p>
-<table>
-  <thead><tr><th>Option</th><th>Description</th></tr></thead>
-  <tbody>
-    <tr><td><code>--dry-run</code></td><td>Compute outcomes + write the report without mutating, pushing or deleting. Rows the real run would act on are counted as <code>would_remove</code> and <code>would_push</code>.</td></tr>
-    <tr><td><code>--actor</code></td><td>Changelog actor. Defaults to <code>$USER</code> (use <code>reconcile-cron</code> for scheduled runs).</td></tr>
-  </tbody>
-</table>
-<pre><span class="k">y2y agol-sync reconcile</span> --dry-run
-<span class="k">y2y agol-sync reconcile</span>
-<span class="k">y2y agol-sync reconcile</span> --actor reconcile-cron</pre>
-<p>Scheduling samples for macOS (launchd) and Linux (cron) are in <code>DESIGN.md §15</code>. There is no Windows sample yet; on Windows run it by hand once a week, with OneDrive sync paused.</p>
+<p>Only what needs fixing is listed. The Atlas template web maps and other items that are not layers (apps, dashboards) are expected and are not shown, and when the group and the catalogue agree the report has no group audit section at all.</p>
+<p>Apart from sharing a catalogue dataset to the group, the audit changes nothing. If the group can't be read, the report says the audit did not run and the rest of the reconcile is unaffected.</p>
+<p>Scheduling samples for macOS (launchd) and Linux (cron) are in <code>DESIGN.md §15</code>. There is no Windows sample yet; on Windows run <code>y2y reconcile</code> by hand once a week, with OneDrive sync paused.</p>
 
 <h2 class="sec" id="s10"><span class="num">10.</span>AGOL: pull</h2>
 <pre>y2y agol-sync pull [OPTIONS] [DATASET_ID]</pre>
@@ -552,6 +553,7 @@ any-with-item ──deprecate, in use──&gt; unchanged (layer kept, Deprecate
     <tr><td><code>Y2Y_ROOT</code></td><td>—</td><td>The data root, used when <code>--root</code> is not given.</td></tr>
     <tr><td><code>Y2Y_AGOL_CLIENT_ID</code></td><td>—</td><td>OAuth client id; required for <code>login</code>. Keep out of git.</td></tr>
     <tr><td><code>Y2Y_AGOL_AUTO_PUSH</code></td><td><code>true</code></td><td>Auto-push on catalogue edits / ingest approvals. <code>false</code> = all pushes manual.</td></tr>
+    <tr><td><code>Y2Y_AGOL_TEST_PRIVATE</code></td><td><code>false</code></td><td><strong>Test machines only.</strong> <code>true</code> = everything this machine publishes is private to its owner and is not shared to the organisation or the Atlas group, and reconcile does not share anything to the group. Never set it on the steward's machine.</td></tr>
     <tr><td><code>Y2Y_AGOL_PROFILE</code></td><td><code>y2y</code></td><td>Override the cached OAuth profile name.</td></tr>
     <tr><td><code>Y2Y_BACKUP_DIR</code></td><td><code>backups</code> in the software folder</td><td>Where the copy of the catalogue goes before a migration.</td></tr>
   </tbody>
@@ -570,21 +572,13 @@ any-with-item ──deprecate, in use──&gt; unchanged (layer kept, Deprecate
     <tr><td><code>library/vtpk/</code></td><td>Ingested VTPKs for VTL rows.</td></tr>
     <tr><td><code>inventory/inventory.db</code></td><td><strong>The catalogue — source of truth.</strong></td></tr>
     <tr><td><code>inventory/inventory.xlsx</code></td><td>Rendered read-only view.</td></tr>
-    <tr><td><code>reports/</code></td><td>Reconcile reports (filesystem + AGOL).</td></tr>
+    <tr><td><code>reports/</code></td><td>Weekly reconcile reports.</td></tr>
     <tr><td><code>.y2y/</code></td><td>Thumbnail + group-id caches (git-ignored).</td></tr>
   </tbody>
 </table>
 
-<h3>Sharing levels (<code>--sharing</code>)</h3>
-<table>
-  <thead><tr><th>Value</th><th>Visibility</th></tr></thead>
-  <tbody>
-    <tr><td>(default)</td><td>Org + Y2Y Conservation Atlas group.</td></tr>
-    <tr><td><code>private</code></td><td>Owner only.</td></tr>
-    <tr><td><code>org</code></td><td>Org-visible, no group.</td></tr>
-    <tr><td><code>public</code></td><td>World-visible, no group.</td></tr>
-  </tbody>
-</table>
+<h3>Sharing</h3>
+<p>Every published dataset is shared to the organisation and the Y2Y Conservation Atlas group. There is no per-dataset override: the catalogue is the source of truth for the group. (Live tests on a development machine set <code>Y2Y_AGOL_TEST_PRIVATE=true</code> so test layers stay private; see the environment variables above.)</p>
 
 <h2 class="sec" id="s15"><span class="num">15.</span>Workflows / recipes</h2>
 
@@ -604,7 +598,7 @@ any-with-item ──deprecate, in use──&gt; unchanged (layer kept, Deprecate
 <h3>Initial bulk publish of the backlog</h3>
 <pre><span class="k">y2y agol-sync push --all-unpublished</span> --dry-run    <span class="c"># review</span>
 <span class="k">y2y agol-sync push --all-unpublished</span>              <span class="c"># publish</span>
-<span class="k">y2y agol-sync reconcile</span>                            <span class="c"># retry any errors, get report</span></pre>
+<span class="k">y2y reconcile</span>                                      <span class="c"># retry any errors, get report</span></pre>
 
 <h3>Controlled first publish (no auto-sync noise during ingest)</h3>
 <pre>$env:Y2Y_AGOL_AUTO_PUSH = "false"        <span class="c"># this PowerShell window only</span>
@@ -628,12 +622,12 @@ any-with-item ──deprecate, in use──&gt; unchanged (layer kept, Deprecate
 <span class="k">y2y refresh</span> ds_01ABC                         <span class="c"># moves to its next review date</span></pre>
 
 <h3>Resolve AGOL-side edits</h3>
-<pre><span class="k">y2y agol-sync reconcile</span>           <span class="c"># flags drifted rows pending_pull</span>
+<pre><span class="k">y2y reconcile</span>                     <span class="c"># flags drifted rows pending_pull</span>
 <span class="k">y2y agol-sync pull --all-pending</span>  <span class="c"># review each diff</span>
 <span class="k">y2y agol-sync pull</span> ds_01ABC --accept   <span class="c"># or --reject, per row</span></pre>
 
 <h3>Full health check</h3>
-<pre><span class="k">y2y reconcile --deep</span>              <span class="c"># filesystem integrity</span>
+<pre><span class="k">y2y reconcile --deep</span>              <span class="c"># files, AGOL sync, Atlas group, updates due</span>
 <span class="k">y2y agol-sync status</span> --deep       <span class="c"># AGOL sync state + drift</span>
 <span class="k">pytest</span> tests/                      <span class="c"># test suite (dev only)</span></pre>
 
