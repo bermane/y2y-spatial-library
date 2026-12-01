@@ -1495,12 +1495,13 @@ that a click inside an outline-only polygon still opens its pop-up.
 Whether colour should follow category or be chosen so that layers
 commonly viewed together differ is part of the same review.
 
-### The three publish targets (`agol_format`)
+### The publish targets (`agol_format`)
 
 | `agol_format`       | Source format | Path |
 | ------------------- | ------------- | ---- |
 | `feature-layer`     | geopackage    | Upload GPKG → `publish()` → hosted Feature Service. Data refresh via `FeatureLayerCollection.overwrite()`. |
 | `imagery-layer`     | geotiff       | `publish_hosted_imagery_layer` (no-source). |
+| `external-layer`    | none          | A Y2Y-owned item that points at another organisation's service. No upload. See "External reference layers" below. |
 | `vector-tile-layer` | geopackage    | **Manual VTPK** (steward builds in Pro UI, drops in `queue/incoming/`, `y2y ingest scan` files it to `library/vtpk/`); pipeline uploads VTPK → `publish()` → Vector Tile Service. No arcpy in the pipeline. See the VTPK lifecycle below. |
 
 Switching a row's `agol_format` (e.g. `feature-layer` →
@@ -1846,6 +1847,84 @@ an optional `~/.y2y/agol_config.yaml` over defaults. The Conservation
 Atlas group ID is resolved on first contact and cached in
 `~/.y2y/agol_group_cache.json`. Thumbnails + caches live under `.y2y/`
 (git-ignored).
+
+### External reference layers
+
+Some layers staff want in the Conservation Atlas are hosted by other
+organisations (the first case was the Province of British Columbia's
+"Grizzly Bear Population Units", served from `maps.gov.bc.ca`). A
+provider's ArcGIS Online item can be shared into the group, but only
+its owner can edit it, so it cannot carry Y2Y's title, tags, category
+or terms of use.
+
+An **external reference layer** gives Y2Y an item of its own without
+copying the data (`pipeline/external.py`):
+
+- **Catalogue.** A normal `datasets` row with `agol_format =
+  'external-layer'` and the provider's public service address in
+  `source_url`. There is no library file: `file_path`, `library_format`
+  and the intrinsic snapshot columns are NULL. A table `CHECK` keeps
+  those columns required for every other row, and forbids `source_url`
+  on them. Migration 015 rebuilds the table for this.
+- **AGOL.** Push creates one Y2Y-owned item of the service's type whose
+  `url` is `source_url`, in the category folder, with the usual
+  metadata, `Y2Y` keywords and sharing. Nothing is uploaded, so there is
+  no source item, no storage credit cost, no export setting, no default
+  style and no generated thumbnail. Metadata push, pull and drift
+  detection work as for any other row because Y2Y owns the item.
+- **Ingest.** `y2y add-external <url>` reads the service's public
+  description and appends a row to `pending.xlsx`; the steward fills it;
+  `y2y ingest --approve` writes the catalogue row. `authoritative` is
+  pre-filled `yes`, as for every dataset. A text file
+  `queue/incoming/external_layers.txt` (one address per line, `#` for
+  comments) does the same from the ingestion folder: `y2y ingest` adds
+  each address, removes the ones it added from the file, and deletes the
+  file once it holds no address. It is the only part of the scan that
+  uses the network, and only when the file is there.
+- **Same fields, same lifecycle.** Every steward field, the AGOL
+  metadata, `update_frequency` / `next_update_due`, `y2y snooze` and the
+  deprecation rules (§ deprecated status) apply to an external row
+  unchanged. Only what needs a library file differs, as listed below.
+
+Rules and limits:
+
+- Only public HTTPS ArcGIS REST services (`FeatureServer`, `MapServer`,
+  `ImageServer`, `VectorTileServer`, optionally with a layer number). A
+  secured service would mean storing a credential with the item; that
+  is deferred.
+- A dataset is external or it is not. `agol_format` cannot be changed
+  to or from `external-layer`, by `y2y update` or by `push --target`.
+- With no file to move, `category`, `subcategory` and `source_url` are
+  changed with `y2y update` on external rows. `rename` does not apply.
+  A new `source_url` must be the same kind of service.
+- `y2y refresh` on an external row re-reads no file. It checks that the
+  service answers and, when the row was due for an update, moves
+  `next_update_due` on and logs a `refresh`. It is the steward's "I have
+  reviewed the provider's layer" step, mirroring refresh on a file.
+- `y2y reconcile` (filesystem) skips external rows.
+  `y2y reconcile` asks each active external layer's service
+  whether it answers, with one retry, and lists the ones that do not
+  under "External services not responding". It reports only: it never
+  unpublishes or repoints a layer, in keeping with §2.
+- The group audit counts the Y2Y-owned item as tracked. A provider's own
+  item for the same service that is still in the group stays under
+  "Untracked layers from outside providers", with a note to remove it
+  from the group.
+- Deprecating or tombstoning follows the usual rules and only ever removes Y2Y's item. The provider's
+  service and item are never touched.
+- Licence: the steward records the provider's licence in `terms_of_use`
+  and their credit line in `acknowledgements`. For British Columbia data
+  under the Open Government Licence the credit is "Contains information
+  licensed under the Open Government Licence – British Columbia."
+
+Re-hosting (download, then the normal file ingest) remains the choice
+when Y2Y needs guaranteed availability or needs to change the data; it
+costs storage credits and goes stale.
+
+Not built yet: an optional local snapshot of an external layer in the
+library (never published), and a check that tells the steward when the
+provider's data is newer than the snapshot. The schema allows it: an
+external row may carry a `file_path`.
 
 ### Why AGOL is downstream, not embedded
 

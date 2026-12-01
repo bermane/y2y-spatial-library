@@ -32,7 +32,9 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from . import inventory_manager, steward_fields, taxonomy, update_tracking, utils
+from . import (
+    external, inventory_manager, steward_fields, taxonomy, update_tracking, utils,
+)
 from .validators import validate_all
 from .validators.naming import validate_naming
 
@@ -62,6 +64,13 @@ UPDATABLE_FIELDS: frozenset[str] = frozenset({
 # not mark the row for a push.
 _CATALOGUE_ONLY_FIELDS: frozenset[str] = frozenset({
     "update_frequency", "next_update_due",
+})
+
+# An external reference layer (pipeline/external.py) has no library
+# file, so nothing needs moving when its category changes and `rename`
+# does not apply. These fields are updatable on external rows only.
+EXTERNAL_UPDATABLE_FIELDS: frozenset[str] = frozenset({
+    "category", "subcategory", "source_url",
 })
 
 # Status values reachable via update(). Tombstoning is its own command
@@ -126,6 +135,46 @@ def _normalize_steward_fields(
     return out
 
 
+def _normalize_external_fields(
+    fields: dict[str, Any], target: dict[str, Any],
+) -> dict[str, Any]:
+    """Check the fields only an external layer may change via update()."""
+    out = dict(fields)
+    if "source_url" in out:
+        try:
+            out["source_url"] = external.normalize_url(str(out["source_url"] or ""))
+            new_type = external.item_type_for(out["source_url"])
+            old_type = external.item_type_for(str(target.get("source_url") or ""))
+        except external.ExternalError as exc:
+            raise LifecycleError(f"source_url: {exc}") from None
+        if new_type != old_type:
+            raise LifecycleError(
+                f"the new source_url is a {new_type}, the current one is a "
+                f"{old_type}. Deprecate this dataset and add the new "
+                f"service with `y2y add-external <url>` instead."
+            )
+    if "category" in out or "subcategory" in out:
+        category = out.get("category", target.get("category"))
+        if category not in taxonomy.CATEGORIES:
+            raise LifecycleError(
+                f"category {category!r} is not one of the "
+                f"{len(taxonomy.CATEGORIES)} canonical categories"
+            )
+        # A new category drops the old subcategory unless one is given.
+        subcategory = out.get(
+            "subcategory",
+            target.get("subcategory") if "category" not in out else None,
+        ) or None
+        if not taxonomy.is_valid_subcategory(category, subcategory):
+            raise LifecycleError(
+                f"subcategory {subcategory!r} is not valid for category "
+                f"{category!r}"
+            )
+        out["category"] = category
+        out["subcategory"] = subcategory
+    return out
+
+
 # --- update -------------------------------------------------------------
 
 def update(
@@ -156,12 +205,22 @@ def update(
     if not fields:
         raise LifecycleError("no fields supplied to update")
 
-    bad = set(fields) - UPDATABLE_FIELDS
+    target = _require_row(db_path, dataset_id)
+    is_external = external.is_external(target)
+    allowed = (
+        UPDATABLE_FIELDS | EXTERNAL_UPDATABLE_FIELDS if is_external
+        else UPDATABLE_FIELDS
+    )
+
+    bad = set(fields) - allowed
     if bad:
+        hint = (
+            "" if is_external
+            else "Use 'rename' to change file_path/category/subcategory; "
+        )
         raise LifecycleError(
             f"cannot update these fields via 'update': {sorted(bad)}. "
-            f"Allowed: {sorted(UPDATABLE_FIELDS)}. "
-            f"Use 'rename' to change file_path/category/subcategory; "
+            f"Allowed: {sorted(allowed)}. {hint}"
             f"locked columns are filesystem-derived and immutable."
         )
 
@@ -171,9 +230,22 @@ def update(
             f"(allowed: {sorted(_UPDATE_STATUSES)}). Use 'tombstone' to soft-delete."
         )
 
-    target = _require_row(db_path, dataset_id)
     if target.get("status") == "tombstoned":
         raise LifecycleError(f"dataset_id {dataset_id!r} is tombstoned; updates not allowed")
+
+    # A dataset is an external layer or it is not: agol_format cannot
+    # move a dataset across that line in either direction.
+    if "agol_format" in fields and (
+        (fields["agol_format"] == external.EXTERNAL_FORMAT) != is_external
+    ):
+        raise LifecycleError(
+            f"agol_format cannot be changed to or from "
+            f"'{external.EXTERNAL_FORMAT}'. An external layer has no library "
+            f"file; add one with `y2y add-external <url>`, or ingest the "
+            f"data as a file."
+        )
+    if is_external:
+        fields = _normalize_external_fields(fields, target)
 
     fields = _normalize_steward_fields(fields, target)
 
@@ -294,6 +366,12 @@ def rename(
     target = _require_row(db_path, dataset_id)
     if target.get("status") == "tombstoned":
         raise LifecycleError(f"dataset_id {dataset_id!r} is tombstoned; renames not allowed")
+    if external.is_external(target) and not target.get("file_path"):
+        raise LifecycleError(
+            f"dataset_id {dataset_id!r} is an external layer with no library "
+            f"file to move. Change its category with "
+            f"`y2y update {dataset_id} --set category=...`."
+        )
 
     old_path = str(target.get("file_path") or "")
     if old_path == new_path:
@@ -472,6 +550,10 @@ def refresh(
         )
 
     file_path = str(target.get("file_path") or "")
+    if not file_path and external.is_external(target):
+        return _refresh_external(
+            db_path, target, actor=actor, advance_update_due=advance_update_due,
+        )
     if not file_path:
         raise LifecycleError(f"dataset_id {dataset_id!r} has no file_path")
 
@@ -550,6 +632,55 @@ def refresh(
             library_root=library_root, actor=actor, trigger="refresh",
         )
 
+    return _require_row(db_path, dataset_id)
+
+
+def _refresh_external(
+    db_path: Path,
+    target: dict[str, Any],
+    *,
+    actor: str,
+    advance_update_due: bool,
+) -> dict[str, Any]:
+    """``refresh`` for an external layer: there is no file to re-read.
+
+    The steward runs it after checking the provider's layer. It confirms
+    the service still answers and, when the layer was due for an update,
+    moves ``next_update_due`` to the next review date, the same as for a
+    file dataset. Nothing changes on ArcGIS Online, so nothing is pushed.
+    """
+    dataset_id = str(target["dataset_id"])
+    source_url = str(target.get("source_url") or "")
+    problem = external.check_alive(source_url)
+    if problem is not None:
+        raise LifecycleError(
+            f"the provider's service for {dataset_id!r} did not answer "
+            f"({problem}). Nothing was changed. Check {source_url} and try "
+            f"again, or set a new address with "
+            f"`y2y update {dataset_id} --set source_url=<url>`."
+        )
+
+    if not (advance_update_due and update_tracking.is_due(target)):
+        return target  # no-op, as for a file that has not changed
+
+    now = utils.utc_now_iso()
+    old_due = target.get("next_update_due")
+    new_due = update_tracking.next_due(target.get("update_frequency"))
+    inventory_manager.update_dataset(
+        db_path, dataset_id, {"next_update_due": new_due, "date_modified": now},
+    )
+    inventory_manager.append_changelog(
+        db_path,
+        timestamp=now,
+        action="refresh",
+        dataset_id=dataset_id,
+        actor=actor,
+        path=None,
+        detail=(
+            f"external layer reviewed; the provider's service answers. "
+            f"next_update_due: {old_due!r} → {new_due!r}"
+        ),
+    )
     return _require_row(db_path, dataset_id)
 
 

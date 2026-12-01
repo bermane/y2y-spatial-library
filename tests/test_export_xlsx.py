@@ -83,10 +83,12 @@ def test_grey_block_order() -> None:
             grey.remove("source_size_mb")
         else:
             assert "source_size_mb" not in grey
-        assert grey[:9] == [
+        # source_url (external layers) closes the source_* block.
+        assert grey[:10] == [
             "date_added", "date_modified",
             "source_filename", "source_format", "source_crs", "source_layer",
+            "source_url",
             "file_path", "library_format", "library_crs",
         ]
-        tail = grey[9:]
+        tail = grey[10:]
         assert tail.index("checksum_sha256") < tail.index("size_bytes") < tail.index("mtime")

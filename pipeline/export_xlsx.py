@@ -65,6 +65,7 @@ _INVENTORY_LAYOUT: list[tuple[str, str]] = [
     ("source_format", "system"),
     ("source_crs", "system"),
     ("source_layer", "system"),
+    ("source_url", "system"),
     ("file_path", "system"),
     ("library_format", "system"),
     ("library_crs", "system"),
