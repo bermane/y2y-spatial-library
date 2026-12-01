@@ -16,9 +16,10 @@
     whatever is checked out instead of the latest release.
 
     Prerequisites (install first - see ONBOARDING_WINDOWS.md):
-      * Python 3.13  (https://www.python.org/downloads/  - check "Add to PATH")
+      * Python 3.13  winget install --id Python.Python.3.13 -e --architecture x64
                      3.12 also works. 3.14 does NOT (no fiona build yet).
-      * Git          (https://git-scm.com/download/win)  - to clone and to fetch releases
+      * Git          winget install --id Git.Git -e   (to clone and to fetch releases)
+      Manual installers (python.org, git-scm.com) are the fallback.
     ArcGIS Pro is NOT required to run the pipeline; it is used separately
     (its own Python), only for the manual VTPK build for vector-tile layers.
 #>
@@ -67,8 +68,11 @@ if (-not $pyExe -and (Get-Command python -ErrorAction SilentlyContinue)) {
 }
 if (-not $pyExe) {
     Write-Host "ERROR: Python 3.13 (or 3.12) was not found." -ForegroundColor Red
-    Write-Host "Install Python 3.13 from https://www.python.org/downloads/ (tick 'Add python.exe to PATH')," -ForegroundColor Yellow
-    Write-Host "then re-run this script. Python 3.14 and newer are not supported yet." -ForegroundColor Yellow
+    Write-Host "Install it with:" -ForegroundColor Yellow
+    Write-Host "    winget install --id Python.Python.3.13 -e --architecture x64" -ForegroundColor Yellow
+    Write-Host "then open a NEW PowerShell window and re-run this script." -ForegroundColor Yellow
+    Write-Host "Without winget, see section 1 of ONBOARDING_WINDOWS.md for the manual installer." -ForegroundColor Yellow
+    Write-Host "Python 3.14 and newer are not supported yet." -ForegroundColor Yellow
     exit 1
 }
 Write-Host ("Using Python: {0} {1}" -f $pyExe, ($pyArgs -join ' ')) -ForegroundColor Green

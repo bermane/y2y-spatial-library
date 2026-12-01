@@ -15,6 +15,9 @@ version that is installed.
   and `scripts/setup_windows.ps1` fetch the release tags and switch the code
   to the newest `vX.Y.Z`, instead of pulling whatever is on `main`.
   `update_windows.ps1 -Version vX.Y.Z` goes back to an earlier release.
+- Windows onboarding now installs Python 3.13, Git and the Visual C++
+  Redistributable with `winget`. The python.org and git-scm.com installers
+  remain as the fallback.
 
 ## 0.9.0 - 2026-11-24
 

@@ -14,13 +14,25 @@ PowerShell"**. `>` marks a line you type.
 
 ## 1. Install the prerequisites (one time)
 
-1. **Python 3.13** — https://www.python.org/downloads/
-   Use the standard **64-bit** installer ("Windows installer (64-bit)"). Do
-   not use the ARM64 or 32-bit installer, even on an ARM laptop: one of the
-   mapping libraries only has a 64-bit x64 build for Windows.
-   During install, **tick "Add python.exe to PATH."** Then **close PowerShell
-   and open a new window** (an open window does not see newly installed
-   programs) and verify:
+The quickest way to install Python and Git is **winget**, the installer built
+into Windows 10 and 11. Check that it is there:
+
+```powershell
+> winget --version
+```
+
+It should print a version such as `v1.x`. The first time you use winget it may
+ask you to agree to its source terms: answer `Y`. Windows may also show a
+"Do you want to allow this app to make changes" prompt during an install:
+answer Yes. If `winget` is not recognized, use the manual installers given
+under each item instead.
+
+1. **Python 3.13**
+   ```powershell
+   > winget install --id Python.Python.3.13 -e --architecture x64
+   ```
+   Then **close PowerShell and open a new window** (an open window does not
+   see newly installed programs) and verify:
    ```powershell
    > py -3.13 --version
    > py -3.13 -c "import platform; print(platform.machine())"
@@ -29,18 +41,33 @@ PowerShell"**. `>` marks a line you type.
    newer** — one of the mapping libraries has no build for it yet, and the
    install fails.)
 
-2. **Git** — https://git-scm.com/download/win  (accept defaults). Open a
-   **new** PowerShell window afterwards and verify:
+   *Manual install, if winget is not available:* go to
+   https://www.python.org/downloads/windows/ , find the newest **Python 3.13**
+   release that lists files, and download **"Windows installer (64-bit)"**.
+   Do not use the ARM64 or 32-bit installer, even on an ARM laptop: one of the
+   mapping libraries only has a 64-bit x64 build for Windows. During install,
+   **tick "Add python.exe to PATH."** Do not take the large download button
+   at the top of python.org: it offers a newer Python that does not work here.
+
+2. **Git**
+   ```powershell
+   > winget install --id Git.Git -e
+   ```
+   Open a **new** PowerShell window afterwards and verify:
    ```powershell
    > git --version
    ```
    Should print `git version 2.x`. If PowerShell says `git` is not recognized,
-   close and reopen PowerShell; if it still fails, reinstall Git and keep the
-   default "Git from the command line" option.
+   close and reopen PowerShell.
+
+   *Manual install, if winget is not available:* download the installer from
+   https://git-scm.com/download/win and accept the defaults, keeping the
+   "Git from the command line" option.
    *(Or install **GitHub Desktop** — https://desktop.github.com — if you prefer
-   clicking "Clone"/"Pull" over typing git commands. Either works.)*
-   With GitHub Desktop alone, `git --version` is expected to fail; that is
-   fine, pull updates in GitHub Desktop instead.
+   clicking "Clone" over typing git commands. Either works for getting the
+   code.)* With GitHub Desktop alone, `git --version` is expected to fail, and
+   the setup and update scripts need Git itself to fetch releases, so install
+   Git as well.
 
 3. **ArcGIS Pro** — you already have it. It is **not** needed to run this
    pipeline; you only use it separately to build a `.vtpk` when a layer is
@@ -49,9 +76,13 @@ PowerShell"**. `>` marks a line you type.
 4. **Microsoft Visual C++ Redistributable (x64)** — only if the machine does
    **not** have ArcGIS Pro (Pro installs it). The ArcGIS Online library needs
    it; without it the install finishes but `y2y` fails with a "DLL load
-   failed" error. Download and run
-   https://aka.ms/vs/17/release/vc_redist.x64.exe (accept defaults). If it
-   says it is already installed, close it; nothing else to do.
+   failed" error. Install it with:
+   ```powershell
+   > winget install --id Microsoft.VCRedist.2015+.x64 -e
+   ```
+   If winget says it is already installed, there is nothing else to do.
+   *Manual install:* download and run
+   https://aka.ms/vs/17/release/vc_redist.x64.exe (accept defaults).
 
 ---
 
