@@ -234,3 +234,15 @@ def _no_default_style_on_push(request, monkeypatch):
     monkeypatch.setattr(
         agol_symbology, "apply_default_style", lambda **kwargs: False,
     )
+
+
+@pytest.fixture(autouse=True)
+def _weekly_reconcile_stays_local(monkeypatch):
+    """Keep ``y2y reconcile`` away from ArcGIS Online under test.
+
+    The command contacts ArcGIS Online when auto-push is on. Under test
+    auto-push defaults to off, so a test only reaches the (mocked) AGOL
+    step when it asks to: with ``--agol``, or by setting
+    ``Y2Y_AGOL_AUTO_PUSH``.
+    """
+    monkeypatch.setenv("Y2Y_AGOL_AUTO_PUSH", "false")

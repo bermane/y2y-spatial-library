@@ -1381,8 +1381,8 @@ def test_reconcile_dry_run_does_not_mutate_catalogue(
 def test_reconcile_writes_report_even_when_no_rows(
     project_tree, _config_no_cache,
 ) -> None:
-    """Empty catalogue → still produces a report (audit trail) noting
-    no active rows."""
+    """Empty catalogue → still produces a report (audit trail), with
+    no sync section because there is nothing to say."""
     report = agol_sync.reconcile_bidirectional(
         project_tree["db"], MagicMock(), _config_no_cache,
         library_root=project_tree["library"], actor="reconcile-cron",
@@ -1391,7 +1391,7 @@ def test_reconcile_writes_report_even_when_no_rows(
 
     assert report.report_path.exists()
     assert report.outcomes == []
-    assert "no active rows" in report.report_path.read_text()
+    assert "## ArcGIS Online sync" not in report.report_path.read_text()
 
 
 # =============================================================================

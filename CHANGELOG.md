@@ -6,6 +6,40 @@ version that is installed.
 
 ## Unreleased
 
+- One weekly command. `y2y reconcile` now does the whole weekly check and
+  writes ONE report: files against the catalogue, the ArcGIS Online sync
+  (push pending changes, retry errors, remove retired layers, flag layers
+  edited on AGOL), the Atlas group audit, and the updates due. The report
+  opens with a "Needs your attention" list. The ArcGIS Online connection is
+  checked first: if it is not working, the command stops before changing
+  anything, so the connection gets fixed and the check is run again.
+  `--local` runs the other checks without ArcGIS Online on purpose.
+- The weekly report shows only what there is to report. After "Needs your
+  attention" and the files summary, a section that would say "none" is left
+  out, and rows confirmed unchanged on ArcGIS Online are not listed.
+- The weekly report has a plain date in its name and title, for example
+  `reports/reconcile_2026-12-01.md` and "Weekly reconcile report: 1 December
+  2026". A second run on the same day is saved as `reconcile_2026-12-01_2.md`.
+- **Removed:** `y2y agol-sync reconcile`. Run `y2y reconcile` instead. Any
+  scheduled job that calls the old command must be changed.
+- New `y2y reconcile` options: `--dry-run` (change nothing anywhere),
+  `--local` (skip the AGOL steps) and `--agol` (run the AGOL steps on a
+  machine where `Y2Y_AGOL_AUTO_PUSH=false`; they are skipped there
+  otherwise).
+- Automatic catalogue backup. Every `y2y reconcile` saves a dated copy of
+  `inventory.db` to a `backups` folder inside the software folder (outside
+  SharePoint, never in git) and keeps the newest 8. Nothing to set up.
+- Atlas group audit: the catalogue is now the source of truth for the Y2Y
+  Conservation Atlas group. Web maps are the expected Atlas template maps
+  and are not listed. Any other layer that did not come from the catalogue is
+  listed in every weekly report until it is ingested through `y2y` or
+  removed from the group. A catalogue dataset that is on AGOL but not in
+  the group is shared to the group automatically and listed in the report.
+- **Removed:** the `--sharing` option of `y2y agol-sync push`. Every
+  published dataset is shared to the organisation and the group.
+- For live tests only: with `Y2Y_AGOL_TEST_PRIVATE=true` set on a test
+  machine, everything it publishes stays private and outside the Atlas
+  group. Never set on the steward's machine.
 - Catalogue migrations are now automatic. `scripts/update_windows.ps1` brings
   the catalogue up to date as its last step, and every `y2y` command checks it
   when it starts. Pending migrations (011 onward) are applied in order, after

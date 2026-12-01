@@ -50,19 +50,21 @@ during a `y2y` write is enough.
    a second machine that also syncs the same folder. That's the
    conflicted-copy / corruption path that pausing doesn't protect against.
 
-3. **Sync is not backup.** Keep an independent copy of `inventory.db`,
-   outside the synced folder. A bad ingest or fat-finger should be
-   recoverable independent of sync.
+3. **Sync is not backup.** A bad ingest or fat-finger should be
+   recoverable independent of sync, so every `y2y reconcile` (the
+   weekly check) saves a dated copy of `inventory.db` to `backups/`
+   inside the software folder, which is outside the synced folder
+   (`C:\Y2Y\y2y-spatial-library\backups` on the operator's machine).
+   The newest 8 weekly copies are kept (copies made before a migration
+   are never deleted). It is automatic; the steward does
+   nothing. The folder is gitignored, so the catalogue never reaches
+   git and the update scripts are not affected by it.
 
-   ```powershell
-   # Windows
-   mkdir C:\Y2Y\backups -Force
-   Copy-Item "$env:Y2Y_ROOT\inventory\inventory.db" "C:\Y2Y\backups\inventory_$(Get-Date -Format yyyy-MM-dd).db"
-   ```
-   ```bash
-   # macOS / Linux (Time Machine also counts)
-   cp inventory/inventory.db ~/backups/inventory_$(date +%F).db
-   ```
+   To restore: pause sync, copy the chosen `inventory_<timestamp>.db`
+   over `inventory/inventory.db`, then run `y2y export-xlsx` and
+   `y2y reconcile --deep`. These copies sit on the same disk as the
+   code, so they cover mistakes and sync problems, not a lost or
+   failed computer.
 
 ### Set-and-forget alternative (macOS + Dropbox only)
 

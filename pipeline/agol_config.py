@@ -41,6 +41,11 @@ DEFAULT_AUTO_PUSH = True
 # tests can monkeypatch them cleanly.
 ENV_CLIENT_ID = "Y2Y_AGOL_CLIENT_ID"
 ENV_AUTO_PUSH = "Y2Y_AGOL_AUTO_PUSH"
+# Test machines only. When true, everything this machine publishes is
+# private to its owner and is NOT shared to the organisation or the
+# Conservation Atlas group, so live tests never show staff a test
+# layer. Never set on the steward's install.
+ENV_TEST_PRIVATE = "Y2Y_AGOL_TEST_PRIVATE"
 ENV_PROFILE_OVERRIDE = "Y2Y_AGOL_PROFILE"
 
 # Path to the optional YAML override file.
@@ -59,6 +64,8 @@ class AgolConfig:
     profile_name: str = DEFAULT_PROFILE_NAME
     conservation_atlas_group_name: str = DEFAULT_CONSERVATION_ATLAS_GROUP_NAME
     auto_push: bool = DEFAULT_AUTO_PUSH
+    # Test machines only: publish privately, outside the group.
+    test_private: bool = False
 
     # Optional — only set after the steward has run `y2y agol-sync
     # login` at least once. The OAuth client_id is normally sourced
@@ -154,6 +161,7 @@ def load_config(
         or DEFAULT_CONSERVATION_ATLAS_GROUP_NAME
     )
     auto_push = _parse_bool_env(env.get(ENV_AUTO_PUSH), DEFAULT_AUTO_PUSH)
+    test_private = _parse_bool_env(env.get(ENV_TEST_PRIVATE), False)
     client_id = env.get(ENV_CLIENT_ID) or overrides.get("client_id")
 
     cached_group_id = group_cache.get(group_name)
@@ -164,6 +172,7 @@ def load_config(
         conservation_atlas_group_name=group_name,
         conservation_atlas_group_id=cached_group_id,
         auto_push=auto_push,
+        test_private=test_private,
         client_id=client_id,
         _raw_yaml=overrides,
     )

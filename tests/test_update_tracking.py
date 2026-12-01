@@ -167,7 +167,8 @@ def test_render_markdown_lists_the_choices() -> None:
     empty = "\n".join(
         update_tracking.render_markdown(update_tracking.check_rows([], today=today))
     )
-    assert empty.count("_(none)_") == 2
+    # Nothing due and nothing coming up: no section at all.
+    assert empty == ""
 
 
 # --- ingest -------------------------------------------------------------

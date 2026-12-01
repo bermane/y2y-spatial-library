@@ -70,8 +70,8 @@ unambiguously safe under canonical validation:
    `lifecycle.refresh` to update the inventory snapshot. The change is
    logged to the changelog as a `refresh` entry with the per-field
    diff. Listed in the report under "Auto-resolved drift" for
-   visibility, not as an action item. Disable with `--no-apply-drift`
-   if you need a strict report-only run.
+   visibility, not as an action item. `y2y reconcile --dry-run` gives
+   a strict report-only run.
 2. **Renames** (deep mode, opt-in via `--fix-renames`). A ghost+orphan
    pair whose checksums match is unambiguously a moved file. The fix
    is steward-gated per-row — `y2y reconcile --fix-renames` prompts
@@ -694,10 +694,9 @@ steward is reminded instead of having to remember.
 - **The reminder is read-only.** `pipeline/update_tracking.py` works
   out which active datasets are due (review date today or earlier) or
   come due within 30 days, and renders that as report lines.
-  `y2y reconcile` appends them to its report and prints the counts.
+  `y2y reconcile` puts them in its report and prints the counts.
   The module takes a catalogue path and returns lines, the same shape
-  as the group audit (§15), so a future single reconcile command can
-  call it unchanged. Being due is a reminder, not a fault in the
+  as the group audit (§15). Being due is a reminder, not a fault in the
   library, so it is not counted in the reconcile findings.
   Deprecated and tombstoned datasets are never listed.
 - **The steward's choices for a due dataset.** `y2y snooze <id>` moves
@@ -1618,7 +1617,7 @@ the whole signal.
   - **snooze** it to the next review date with `y2y snooze <id>`.
 
   The pipeline never deletes a kept layer by itself.
-- **Safety net.** `y2y agol-sync reconcile` retires every retired row
+- **Safety net.** `y2y reconcile` retires every retired row
   that is still linked and not being kept, so a removal that could not
   happen at the status change (offline, expired sign-in, AGOL error)
   completes on the next run. `--dry-run` lists what would be checked
@@ -1641,14 +1640,51 @@ the whole signal.
   ID. If the layer was kept, the next push updates the same item,
   removes the Deprecated badge and clears the review date.
 
-### Bidirectional reconcile
+### The weekly reconcile: one command, one report
 
-`y2y agol-sync reconcile [--dry-run]` first deals with every
-deprecated or tombstoned row that is still linked, as described above
-(report sections "Removed from AGOL", "Kept on AGOL marked Deprecated"
-and "Removal from AGOL failed"), and lists the kept layers whose
-removal review is due ("Deprecated layers still on AGOL: delete or
-snooze"). It then iterates every active row:
+`y2y reconcile` is the whole weekly check
+(`pipeline/weekly_reconcile.py`). It runs these steps in order and
+writes one report, `reports/reconcile_<YYYY-MM-DD>.md`, that opens with
+a "Needs your attention" list:
+
+1. **Catalogue backup.** A dated copy of `inventory.db` is saved with
+   SQLite's online backup to `backups/` inside the software folder,
+   before anything changes. That folder is outside SharePoint, is
+   gitignored, and is ignored by the update scripts. The newest 8
+   copies are kept. The steward does nothing; `Y2Y_BACKUP_DIR` moves
+   the folder. A failed backup is reported and never stops the run.
+2. **Files and catalogue** (§2).
+3. **ArcGIS Online sync** (below).
+4. **Group audit** (next section).
+5. **Updates due** (§ "Update tracking").
+
+**The AGOL connection is checked first, before anything is changed.**
+If the machine is not logged in or AGOL can't be reached, the command
+stops with a message and does nothing: no backup, no report, no
+change. The weekly check is only complete with AGOL, so the steward
+fixes the connection and runs it again. Carrying on without AGOL is a
+deliberate choice (`--local`), never automatic. If AGOL fails
+part-way, after the local steps have already run, the report is still
+written and lists that under "Needs your attention".
+
+- `--dry-run` changes nothing anywhere: no backup, no drift refresh,
+  no pushes, removals or sharing. The report shows what would happen.
+- `--local` skips steps 3 and 4. It is the workaround when AGOL is
+  down and the local checks are still wanted.
+- On a machine with `Y2Y_AGOL_AUTO_PUSH=false` (a development
+  machine), steps 3 and 4 are skipped unless `--agol` is given, so a
+  developer never syncs with AGOL by accident. The steward's machine
+  leaves auto-push on and needs no option.
+
+There is no `y2y agol-sync reconcile`; it was removed in 0.9.1 when
+the two weekly commands became one.
+
+**The AGOL sync step** (`agol_sync.reconcile_bidirectional`) first
+deals with every deprecated or tombstoned row that is still linked, as
+described above (report sections "Removed from AGOL", "Kept on AGOL
+marked Deprecated" and "Removal from AGOL failed"), and lists the kept
+layers whose removal review is due ("Deprecated layers still on AGOL:
+delete or snooze"). It then iterates every active row:
 
 - `pending_push` → push (failures → `error`).
 - `clean` → compare AGOL's `modified` timestamp to `last_synced_at`;
@@ -1661,50 +1697,65 @@ as `would_remove` and `would_push`, not as skipped.
 For a deprecated row, `would_remove` covers both outcomes: deleted, or
 kept on AGOL marked Deprecated because it is still in use.
 
-It then runs the group audit (next section) and writes one markdown
-report to `reports/agol_reconcile_<ts>.md`. Intended for a weekly
-schedule — see "Scheduling" below.
+It then runs the group audit. Intended for a weekly schedule — see
+"Scheduling" below.
 
 ### Group audit
 
-The Conservation Atlas group is the AGOL home of the library, so its
-contents and the catalogue should agree. Every `agol-sync reconcile`
-run (dry-run included) lists the group once and compares it with the
-catalogue in both directions (`pipeline/agol_group_audit.py`). The
-findings are appended to the reconcile report:
+**The catalogue is the source of truth for the Conservation Atlas
+group.** A layer belongs in the group only if the pipeline published
+it from the catalogue. Web maps are the one exception: they are the
+Atlas template maps. There is deliberately no way to mark any other
+layer as accepted, no review sheet and no stored decisions: a layer
+someone added by hand is a finding in every weekly report until it is
+ingested through `y2y` or removed from the group.
 
-- **Catalogue datasets on AGOL but not in the group** — an active row
-  whose `agol_item_id` exists but is not shared to the group. Should
-  never happen; caused by `push --sharing ...` or a failed group share.
+Every weekly run (dry-run included) lists the group once and compares
+it with the catalogue in both directions
+(`pipeline/agol_group_audit.py`). The findings go in the report:
+
+- **Shared to the group by this run** — an active row whose
+  `agol_item_id` exists but was not shared to the group. Because the
+  catalogue decides what is in the group, the reconcile shares it
+  (`agol_sync.share_missing_to_group`), logs a changelog entry, and
+  lists it. This is the audit's only write. If AGOL refuses, or on a
+  dry run, it is listed as "still not in the group".
 - **Catalogue datasets whose AGOL item is gone** — deleted on AGOL
   outside the pipeline.
-- **Untracked layers hosted by Y2Y** — a layer in the group that no
-  catalogue row links to.
-- **Untracked layers from outside providers** — a layer in the group
-  whose data is on another organisation's server (the item belongs to
-  another org, or its URL is not on ArcGIS Online). The report notes
-  whether the item carries terms of use.
+- **Layers hosted by Y2Y that are not in the catalogue** — added to
+  the group by hand.
+- **Layers from outside providers that are not in the catalogue** —
+  added by hand, with data on another organisation's server (the item
+  belongs to another org, or its URL is not on ArcGIS Online). The
+  report notes whether the item carries terms of use.
 - **Pipeline-published layers with no catalogue dataset** — carries
   the `Y2Y` keywords but no row links to it.
 - **Layers of deprecated or tombstoned datasets** — still shared. A
   deprecated dataset's layer that is kept for a removal review is not
   listed here; it counts as tracked.
-- **Items that are not layers** (web maps, apps, dashboards) — counted
-  by type, not flagged.
 
-The audit is **read-only**: it changes neither the catalogue nor AGOL,
-in keeping with "detect, never auto-fix" (§2). The steward acts on the
-report by hand. It is scoped to the one group and never looks at the
+The report shows only what needs fixing. Web maps and other items
+that are not layers (apps, dashboards) are recognised and not listed,
+and when the group and the catalogue agree there is no group audit
+section. The same rule holds for the whole weekly report: after the
+"Needs your attention" list and the files summary, a section that
+would only say "none" is left out, and the checks with nothing to say
+are named in one short closing list.
+
+Apart from sharing a catalogue dataset to the group, the audit changes
+neither the catalogue nor AGOL, in keeping with "detect, never
+auto-fix" (§2). It is scoped to the one group and never looks at the
 rest of the org. If the group can't be listed, the report says the
 audit did not run and the rest of the reconcile is unaffected.
 
-A push that cannot share its item to the group still succeeds, and
-records an `[agol]` warning in `internal_notes` and the changelog.
-
-Planned for 0.9.1: a review sheet where the steward records a decision
-per untracked layer (ingest / link / keep as outside reference /
-remove from group), remembered between runs, and
-`reconcile --fix-sharing`.
+Every push shares its item to the organisation and the group; there is
+no per-push sharing override. The one exception is for live tests: a
+development machine sets `Y2Y_AGOL_TEST_PRIVATE=true`, and everything
+it publishes is then private to its owner and outside the group (and
+its reconcile shares nothing to the group), so staff never see a test
+layer. The steward's install never sets it. A push that cannot share its item to the
+group still succeeds, records an `[agol]` warning in `internal_notes`
+and the changelog, and is put right by the next weekly run.
 
 ### Pull + conflict resolution
 
@@ -1809,6 +1860,9 @@ independently inspectable.
 
 Not auto-installed — sample configs for the steward to wire up.
 
+The one command to schedule is `y2y reconcile` (the whole weekly
+check).
+
 **macOS (launchd)** — `~/Library/LaunchAgents/net.y2y.agol-reconcile.plist`:
 
 ```xml
@@ -1820,7 +1874,7 @@ Not auto-installed — sample configs for the steward to wire up.
   <key>ProgramArguments</key>
   <array>
     <string>/bin/zsh</string><string>-lc</string>
-    <string>cd /path/to/Spatial_Data &amp;&amp; source .venv/bin/activate &amp;&amp; y2y agol-sync reconcile --actor reconcile-cron</string>
+    <string>cd /path/to/Spatial_Data &amp;&amp; source .venv/bin/activate &amp;&amp; y2y reconcile --actor reconcile-cron</string>
   </array>
   <key>StartCalendarInterval</key>
   <dict><key>Weekday</key><integer>1</integer><key>Hour</key><integer>6</integer><key>Minute</key><integer>0</integer></dict>
@@ -1834,7 +1888,7 @@ Load with `launchctl load ~/Library/LaunchAgents/net.y2y.agol-reconcile.plist`.
 **Linux (cron)** — `crontab -e`, Mondays 06:00:
 
 ```
-0 6 * * 1 cd /path/to/Spatial_Data && ./.venv/bin/y2y agol-sync reconcile --actor reconcile-cron >> /tmp/y2y-agol-reconcile.log 2>&1
+0 6 * * 1 cd /path/to/Spatial_Data && ./.venv/bin/y2y reconcile --actor reconcile-cron >> /tmp/y2y-agol-reconcile.log 2>&1
 ```
 
 ### Deferred to v2
