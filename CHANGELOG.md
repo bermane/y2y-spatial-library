@@ -49,6 +49,18 @@ version that is installed.
 - Migration 013 adds the two columns to an existing catalogue. A catalogue
   created by an earlier release needs it once:
   `python pipeline/migrations/013_update_tracking_columns.py --db <path to inventory.db>`.
+- Fixes from the 0.9.0 Windows test:
+  - `y2y agol-sync restyle` now moves the dataset's sync time forward, so the
+    next reconcile no longer flags the layer as changed on ArcGIS Online.
+  - A dataset whose tags are `NA` no longer gets a single blank tag on ArcGIS
+    Online.
+  - Pushing metadata no longer removes ArcGIS Online's own item keywords, such
+    as "Tiled Imagery".
+  - `y2y agol-sync reconcile --dry-run` reports rows it would remove (or keep
+    as Deprecated) or push as `would_remove` and `would_push` instead of
+    `skipped`.
+  - A file name containing "wildlife" is now guessed as Connectivity &
+    Wildlife Movement instead of Species, which needs a subcategory.
 
 ## 0.9.0 - 2026-11-24
 

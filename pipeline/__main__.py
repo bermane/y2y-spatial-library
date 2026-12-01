@@ -1373,6 +1373,7 @@ def agol_sync_reconcile(
     for bucket in (
         "removed_retired", "kept_deprecated", "removal_review_due",
         "pushed", "pulled_flag", "error_retry_ok",
+        "would_remove", "would_push",
         "clean_confirmed", "kept_waiting", "remove_failed", "push_failed",
         "error_retry_failed", "skipped",
     ):
