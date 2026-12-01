@@ -52,6 +52,10 @@ def get_connection(db_path: Path) -> sqlite3.Connection:
 
     if fresh:
         init_schema(conn)
+        # schema.sql already includes every migration, so a new
+        # catalogue has nothing pending (see pipeline/migrate.py).
+        from . import migrate
+        migrate.stamp_fresh(conn)
     return conn
 
 

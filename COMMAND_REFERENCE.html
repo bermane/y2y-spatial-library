@@ -328,6 +328,18 @@ The library file and the catalogue row are kept either way. Answering no changes
 <pre><span class="k">y2y export-xlsx</span>
 <span class="k">y2y export-xlsx</span> --out /tmp/inventory_snapshot.xlsx</pre>
 
+<h3><code>y2y migrate</code></h3>
+<pre>y2y migrate [--status]</pre>
+<p>Bring the catalogue up to date with the installed code. A release can change how the catalogue is laid out (a new column, for example); this applies every such change the catalogue has not had yet, in order. It first saves a copy of <code>inventory.db</code> in the <code>backups</code> folder of the software folder. It does nothing when the catalogue is already current.</p>
+<div class="note"><strong>You rarely run this yourself.</strong> <code>scripts/update_windows.ps1</code> runs it after installing a release, and every <code>y2y</code> command makes the same check when it starts, so a catalogue is never used out of date.</div>
+<table>
+  <thead><tr><th>Option</th><th>Description</th></tr></thead>
+  <tbody><tr><td><code>--status</code></td><td>Only list which migrations are applied and which are pending. Changes nothing.</td></tr></tbody>
+</table>
+<p>If a migration fails, the command stops and names the backup. If the catalogue is newer than the code (after going back to an earlier release), every command is refused until the code is updated.</p>
+<pre><span class="k">y2y migrate --status</span>
+<span class="k">y2y migrate</span></pre>
+
 <h2 class="sec" id="s6"><span class="num">6.</span>AGOL setup</h2>
 
 <h3><code>y2y agol-sync login</code></h3>
@@ -541,6 +553,7 @@ any-with-item ──deprecate, in use──&gt; unchanged (layer kept, Deprecate
     <tr><td><code>Y2Y_AGOL_CLIENT_ID</code></td><td>—</td><td>OAuth client id; required for <code>login</code>. Keep out of git.</td></tr>
     <tr><td><code>Y2Y_AGOL_AUTO_PUSH</code></td><td><code>true</code></td><td>Auto-push on catalogue edits / ingest approvals. <code>false</code> = all pushes manual.</td></tr>
     <tr><td><code>Y2Y_AGOL_PROFILE</code></td><td><code>y2y</code></td><td>Override the cached OAuth profile name.</td></tr>
+    <tr><td><code>Y2Y_BACKUP_DIR</code></td><td><code>backups</code> in the software folder</td><td>Where the copy of the catalogue goes before a migration.</td></tr>
   </tbody>
 </table>
 <p>Optional config file: <code>~/.y2y/agol_config.yaml</code>. Resolved group id cached in <code>~/.y2y/agol_group_cache.json</code>.</p>

@@ -46,8 +46,17 @@ def _parse_set_pairs(set_pairs: tuple[str, ...]) -> dict[str, object]:
     return out
 
 
-def _resolve_paths(root: Path) -> tuple[Path, Path, Path]:
+def _resolve_paths(
+    root: Path, *, ensure_current: bool = True,
+) -> tuple[Path, Path, Path]:
     """Return (db_path, library_root, xlsx_path).
+
+    Every command that uses the catalogue gets its paths here, so this
+    is also where the catalogue is brought up to the installed code
+    (pending migrations are applied, after a backup; see
+    ``pipeline/migrate.py``). It happens in the command body, so
+    ``--help`` never triggers it. ``y2y migrate`` passes
+    ``ensure_current=False`` and does the work itself.
 
     Post-migration 002 (library restructure): the spatial-data root is
     ``<root>/library/spatial`` rather than ``<root>/library``. file_path
@@ -55,8 +64,11 @@ def _resolve_paths(root: Path) -> tuple[Path, Path, Path]:
     the schema's design intent that future dataset_types
     (``tabular``, ``imagery``, …) get sibling subtrees under ``library/``.
     """
+    db_path = root / "inventory" / "inventory.db"
+    if ensure_current:
+        _ensure_catalogue_current(db_path)
     return (
-        root / "inventory" / "inventory.db",
+        db_path,
         root / "library" / "spatial",
         root / "inventory" / "inventory.xlsx",
     )
@@ -82,6 +94,89 @@ def cli(ctx: click.Context, root: Path | None) -> None:
         env_root = os.environ.get("Y2Y_ROOT")
         root = Path(env_root) if env_root else Path.cwd()
     ctx.obj["root"] = Path(root).resolve()
+
+
+def _print_migration_result(result) -> None:
+    versions = ", ".join(m.version for m in result.applied)
+    console.print(
+        f"[green]catalogue updated[/green]: applied migration(s) {versions}"
+    )
+    for migration in result.applied:
+        console.print(f"  {migration.version}  {migration.description}")
+    console.print(f"  backup of the catalogue as it was: {result.backup_path}")
+
+
+def _ensure_catalogue_current(db_path: Path) -> None:
+    """Apply pending catalogue migrations; stop the command if that fails."""
+    from . import migrate
+
+    try:
+        result = migrate.apply_pending(db_path)
+    except migrate.MigrationError as exc:
+        raise click.ClickException(str(exc))
+    if result.applied:
+        _print_migration_result(result)
+
+
+@cli.command("migrate")
+@click.option(
+    "--status", "status_only", is_flag=True,
+    help="Only show which migrations are applied and which are pending.",
+)
+@click.pass_context
+def migrate_command(ctx: click.Context, status_only: bool) -> None:
+    """Bring the catalogue up to date with the installed code.
+
+    Applies every catalogue migration that has not been applied yet, in
+    order, after saving a backup copy of the catalogue in the software
+    folder's `backups` folder. Does nothing when the catalogue is
+    already current.
+
+    You rarely run this yourself: the update script runs it, and every
+    `y2y` command checks the catalogue when it starts. Pause OneDrive
+    sync first, as for any command.
+    """
+    from . import migrate
+
+    db_path, _, _ = _resolve_paths(ctx.obj["root"], ensure_current=False)
+    found = migrate.status(db_path)
+    if not found.is_catalogue:
+        console.print(
+            f"No catalogue at {db_path} yet; nothing to migrate. A new "
+            "catalogue starts up to date."
+        )
+        return
+
+    if status_only:
+        known = {m.version: m for m in migrate.known_migrations()}
+        console.print(f"[bold]Catalogue[/bold] {db_path}")
+        for version in found.applied:
+            note = known[version].description if version in known else ""
+            console.print(f"  applied  {version}  {note}")
+        for migration in found.pending:
+            console.print(
+                f"  [yellow]pending[/yellow]  {migration.version}  "
+                f"{migration.description}"
+            )
+        if found.unknown:
+            console.print(
+                "  [red]newer than this code:[/red] "
+                + ", ".join(found.unknown)
+                + ". Update the code before using this catalogue."
+            )
+        elif not found.pending:
+            console.print("  [green]up to date[/green]")
+        return
+
+    try:
+        result = migrate.apply_pending(db_path)
+    except migrate.MigrationError as exc:
+        raise click.ClickException(str(exc))
+    if result.applied:
+        _print_migration_result(result)
+        _auto_export_xlsx(ctx)
+    else:
+        console.print("[green]catalogue is up to date[/green]; nothing to apply")
 
 
 def _auto_export_xlsx(ctx: click.Context) -> None:
