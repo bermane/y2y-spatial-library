@@ -76,6 +76,13 @@ def test_grey_block_order() -> None:
 
     for layout in (pending_sheet.COLUMNS, export_xlsx._INVENTORY_LAYOUT):
         grey = [name for name, role in layout if role == "system"]
+        # source_size_mb is review-only: it sits with the other source_*
+        # columns in pending.xlsx and is absent from inventory.xlsx.
+        if layout is pending_sheet.COLUMNS:
+            assert grey.index("source_size_mb") == grey.index("source_layer") + 1
+            grey.remove("source_size_mb")
+        else:
+            assert "source_size_mb" not in grey
         assert grey[:9] == [
             "date_added", "date_modified",
             "source_filename", "source_format", "source_crs", "source_layer",

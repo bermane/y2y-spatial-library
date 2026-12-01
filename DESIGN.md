@@ -402,7 +402,8 @@ Run: `y2y ingest`.
    leaves `target_filename` identical to the source.
 3. Capture source provenance into the new pending row:
    `source_format`, `source_filename`, `source_crs`, `source_layer`
-   (always null in Phase A). Auto-propose `target_filename` by
+   (always null in Phase A), plus the review-only `source_size_mb`
+   (see §15, "Choosing `agol_format` for a vector"). Auto-propose `target_filename` by
    slugifying the source stem and swapping to the canonical extension
    (`.gpkg` for vector, `.tif` for raster).
 4. Append the row to `queue/processing/pending.xlsx`.
@@ -425,7 +426,7 @@ hue; required is the darker shade. Columns are laid out in colour order:
 | Light blue | Steward-filled, published to AGOL, optional | `subcategory` | Species only |
 | Orange | Steward-filled, stays in the catalogue, required | `target_filename` (auto-proposed), `classification` (auto-set to `vector`; required for raster), `status`, `data_steward`, `update_frequency` (pre-filled `NA`) | Confirm; supply when needed |
 | Light orange | Steward-filled, stays in the catalogue, optional | `temporal_start`, `temporal_end`, `notes` | Fill in if applicable |
-| Grey | Filled by the pipeline | In this order: `date_added`, `date_modified`; the file as it arrived (`source_filename`, `source_format`, `source_crs`, `source_layer`); the file as stored in the library (`file_path`, `library_format`, `library_crs`); then `dataset_id` and the technical snapshot (`checksum_sha256`, `size_bytes`, `mtime`, `geographic_extent_bbox`). The source columns and `date_added` are filled at scan, the rest at approve. | None. These are forensic; editing breaks audit |
+| Grey | Filled by the pipeline | In this order: `date_added`, `date_modified`; the file as it arrived (`source_filename`, `source_format`, `source_crs`, `source_layer`, and `source_size_mb`, which is in the review sheet only and helps choose `agol_format`); the file as stored in the library (`file_path`, `library_format`, `library_crs`); then `dataset_id` and the technical snapshot (`checksum_sha256`, `size_bytes`, `mtime`, `geographic_extent_bbox`). The source columns and `date_added` are filled at scan, the rest at approve. | None. These are forensic; editing breaks audit |
 | Mauve | Written by the AGOL sync | `agol_item_id` | None. Approve rejects a row where it has been typed in |
 | Red | Pipeline error message | `_validation_error` | Read it, fix the row, set `ready` again |
 
@@ -1453,6 +1454,32 @@ Switching a row's `agol_format` (e.g. `feature-layer` →
 `vector-tile-layer`) makes the next push delete the old AGOL
 representation (`_handle_target_switch`) before publishing the new one
 — credit savings is the whole point of VTL, so the old FS doesn't linger.
+
+#### Choosing `agol_format` for a vector
+
+Rasters are always `imagery-layer`. For a vector the steward chooses, and
+the choice drives the ArcGIS Online credit cost:
+
+- Keep **`feature-layer`** when staff need to query, filter, edit or
+  download the data.
+- Consider **`vector-tile-layer`** when the layer is a backdrop or context
+  layer, or when it is large and mostly just viewed.
+- A large layer that people still need to download can go up as vector
+  tiles, with its description pointing to the source GeoPackage in the
+  library on SharePoint.
+
+About 100 MB is a good point to start weighing the decision. It is a
+benchmark, not a hard rule: it depends on the layer and how it is used.
+The review sheet shows the size of the source file in `source_size_mb`
+for this purpose. That column exists only in `pending.xlsx`; the
+catalogue keeps `size_bytes` of the library file. The source size is a
+guide, since the storage ArcGIS Online bills for a hosted feature layer
+is not the same as the file size.
+
+Why it matters: feature storage costs about 2.4 credits per 10 MB per
+month, and tile storage costs about 1.2 credits per GB per month. A
+100 MB feature layer is roughly 24 credits a month; the same data as
+tiles is well under 1.
 
 #### VTPK lifecycle (vector-tile-layer)
 

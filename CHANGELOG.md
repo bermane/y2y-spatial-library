@@ -6,12 +6,25 @@ version that is installed.
 
 ## Unreleased
 
+- The review sheet (`pending.xlsx`) has a new grey `source_size_mb` column,
+  filled at scan with the size of the source file, to help the steward
+  choose `agol_format`. It is not stored in the catalogue.
+- Documented how to choose between `feature-layer` and `vector-tile-layer`,
+  with the ArcGIS Online credit cost of each.
+- Updates now install the latest release only. `scripts/update_windows.ps1`
+  and `scripts/setup_windows.ps1` fetch the release tags and switch the code
+  to the newest `vX.Y.Z`, instead of pulling whatever is on `main`.
+  `update_windows.ps1 -Version vX.Y.Z` goes back to an earlier release.
+- Windows onboarding now installs Python 3.13, Git and the Visual C++
+  Redistributable with `winget`. The python.org and git-scm.com installers
+  remain as the fallback.
 - Update tracking. A new steward-filled column, `update_frequency`, in the
   review sheet and in `inventory.xlsx`: `NA` (pre-filled, no updates expected),
   `quarterly`, `biannually` or `annually`. The cell is required.
 - Reviews fall on fixed dates, the same for every dataset, so they come up
-  together: quarterly on 1 January, 1 April, 1 July and 1 October; biannually on 1 April and 1 October; annually on 1 April. A dataset added within 30 days of a review date skips
-  that date.
+  together: quarterly on 1 January, 1 April, 1 July and 1 October; biannually
+  on 1 April and 1 October; annually on 1 April. A dataset added within 30 days
+  of a review date skips that date.
 - `y2y reconcile` now reminds the steward: from a review date on, its report
   has an "Updates due" section listing the datasets to review, plus those
   coming up in the next 30 days. A reminder is not counted as a reconcile

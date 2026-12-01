@@ -155,6 +155,7 @@
   <tbody>
     <tr><th>sync_status</th><td><code>unpublished</code> → <code>clean</code> ⇄ <code>pending_push</code> / <code>pending_pull</code> → <code>conflict</code> / <code>error</code></td></tr>
     <tr><th>agol_format</th><td><code>feature-layer</code> (vector) · <code>imagery-layer</code> (raster) · <code>vector-tile-layer</code> (vector + VTPK)</td></tr>
+    <tr><th>Which one</th><td><code>feature-layer</code> if staff query, filter, edit or download it. Consider <code>vector-tile-layer</code> for backdrops, or large layers (around 100 MB and up, see <code>source_size_mb</code>; a guide, not a rule) that are mostly viewed. Tiles cost far fewer credits to store.</td></tr>
     <tr><th>Auto-sync</th><td>Edits &amp; approvals publish to AGOL straight away when logged in. Deprecating or tombstoning deletes the layer from AGOL (asks first).</td></tr>
     <tr><th>Weekly</th><td><code>y2y reconcile</code>, then <code>y2y agol-sync reconcile</code>. Keep a copy of <code>inventory\inventory.db</code> outside OneDrive.</td></tr>
     <tr><th>Update reviews</th><td>1 Jan, 1 Apr, 1 Jul, 1 Oct (quarterly) · 1 Apr, 1 Oct (biannually) · 1 Apr (annually). For each dataset under "Updates due" in the reconcile report: <code>y2y snooze &lt;id&gt;</code>, or bring in the update (correction: edit the file + <code>y2y refresh &lt;id&gt;</code>; new edition: ingest it, then deprecate the old one).</td></tr>
