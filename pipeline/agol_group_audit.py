@@ -194,6 +194,11 @@ def _is_outside_provider(item: Any, org_id: str) -> bool:
     return not host.endswith(_AGOL_HOST_SUFFIXES)
 
 
+def _url_key(url: str) -> str:
+    """A service address in a form that compares equal across spellings."""
+    return (url or "").strip().rstrip("/").lower()
+
+
 def _group_item(item: Any, dataset_id: str = "", note: str = "") -> GroupItem:
     return GroupItem(
         item_id=_text(item, "id"),
@@ -255,6 +260,12 @@ def audit_group(db_path: Path, gis: Any, config: AgolConfig) -> GroupAudit:
     row_by_item_id: dict[str, dict[str, Any]] = {
         r["agol_item_id"]: r for r in rows if r.get("agol_item_id")
     }
+    # Service addresses the catalogue already tracks as external
+    # reference layers (pipeline/external.py).
+    external_row_by_url: dict[str, dict[str, Any]] = {
+        _url_key(r["source_url"]): r for r in rows
+        if r.get("source_url") and (r.get("status") or "active") == "active"
+    }
     org_id = _org_id(gis)
 
     should_be_gone: list[GroupItem] = []
@@ -304,7 +315,15 @@ def audit_group(db_path: Path, gis: Any, config: AgolConfig) -> GroupAudit:
             continue
 
         if _is_outside_provider(item, org_id):
-            untracked_outside.append(_group_item(item))
+            twin = external_row_by_url.get(_url_key(_text(item, "url")))
+            untracked_outside.append(_group_item(
+                item,
+                note=(
+                    f"the catalogue has this service as external layer "
+                    f"`{twin['dataset_id']}`; remove this item from the "
+                    f"group so staff see one copy"
+                ) if twin else "",
+            ))
         else:
             untracked_y2y.append(_group_item(item))
 
@@ -474,7 +493,9 @@ def render_markdown(audit: GroupAudit) -> list[str]:
             "",
             ("In the group, but the data lives on another organisation's "
             "server. Check the terms of use before copying any of these "
-            "into the library."),
+            "into the library. To keep one as a layer Y2Y can title, tag "
+            "and categorise without copying it, run `y2y add-external "
+            "<url>` with the address shown."),
             "",
             *[_item_line(e, show_license=True)
               for e in audit.untracked_outside],

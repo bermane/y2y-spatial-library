@@ -207,6 +207,32 @@ C:\Y2Y\y2y-spatial-library\.venv\Scripts\Activate.ps1</pre>
 <span class="k">start</span> "$env:Y2Y_ROOT\queue\processing\pending.xlsx"   <span class="c"># edit + set ready=TRUE, close Excel</span>
 <span class="k">y2y ingest --approve</span></pre>
 
+<h3><code>y2y add-external</code></h3>
+<pre>y2y add-external URL</pre>
+<p>Adds a layer that <strong>another organisation hosts</strong> (for example a provincial government map service) as an <em>external reference layer</em>. The data is not downloaded: it stays on the provider's server and keeps streaming from there, so it uses no ArcGIS Online storage credits. What Y2Y gets is its own catalogue row and its own ArcGIS Online item, with our title, tags, category, summary and terms of use, which we cannot set on the provider's item.</p>
+<p><code>URL</code> is the public address of an ArcGIS service. It must start with <code>https://</code> and end in <code>FeatureServer</code>, <code>MapServer</code>, <code>ImageServer</code> or <code>VectorTileServer</code>, optionally followed by a layer number (<code>.../MapServer/8</code>). You find it on the provider's ArcGIS Online item page under "URL". Services that need a login are refused.</p>
+<p>The command reads the service's public description and adds one row to <code>pending.xlsx</code> with <code>agol_format</code> = <code>external-layer</code> and the address in <code>source_url</code>. <code>title</code>, <code>description</code> and <code>acknowledgements</code> are pre-filled from the service where it provides them. Nothing is written to the catalogue yet.</p>
+<p><strong>Several at once, from the ingestion folder.</strong> Instead of typing the command, save a text file named <code>external_layers.txt</code> in <code>queue\incoming\</code> with one service address per line (blank lines and lines starting with <code>#</code> are ignored), then run <code>y2y ingest</code> as usual. Every address becomes a row in <code>pending.xlsx</code>, exactly as <code>y2y add-external</code> would add it. An address that was added is removed from the file; one that could not be added (wrong address, service not answering, already in the catalogue) stays in the file and is listed with the reason. When no address is left the file is deleted.</p>
+<p>Then review and approve as for a file:</p>
+<ul>
+  <li>Fill <code>summary</code>, <code>tags</code>, <code>terms_of_use</code> (the provider's licence), <code>category</code>, <code>data_steward</code>, and check the pre-filled fields. <code>update_frequency</code>, <code>temporal_start</code> / <code>temporal_end</code> and <code>notes</code> work exactly as for a file dataset.</li>
+  <li><code>authoritative</code> is pre-filled <code>yes</code>, as for every dataset: the layer comes straight from the provider's own service. Set <code>no</code> if it should not carry the "Authoritative" badge.</li>
+  <li>Leave <code>target_filename</code>, <code>agol_format</code> and <code>source_url</code> as they are.</li>
+  <li>Set <code>ready</code> to <code>TRUE</code> and run <code>y2y ingest --approve</code>.</li>
+</ul>
+<p>Approve writes the catalogue row (no library file) and, if logged in, creates the Y2Y-owned item on ArcGIS Online in the category's folder, shared to the organisation and the Conservation Atlas group. If the provider's own item is also in the group, remove it from the group by hand so staff see one copy; the weekly reconcile report points it out.</p>
+<p>Afterwards an external layer behaves like any other dataset: the same fields, the same <code>y2y update</code>, the same metadata on ArcGIS Online (title, summary, description, tags, terms of use, credits, category, "Authoritative" badge), the same update reminders and <code>y2y snooze</code>, and the same rules when it is deprecated or tombstoned. Only what depends on a library file is different:</p>
+<ul>
+  <li><code>y2y update &lt;id&gt; --set category=...</code> (and <code>subcategory</code>, <code>source_url</code>) works for external layers, since there is no file to move. <code>y2y rename</code> does not apply.</li>
+  <li><code>y2y refresh &lt;id&gt;</code> has no file to re-read. Run it once you have looked at the provider's layer: it checks that the service still answers and, if the layer was due for an update, moves the due date to the next review date.</li>
+  <li>The layer keeps the provider's style. <code>y2y agol-sync restyle</code> does not apply, and the item gets no generated thumbnail.</li>
+  <li><code>y2y agol-sync reconcile</code> checks that the provider's service still answers and lists the ones that do not.</li>
+  <li>Deprecating or tombstoning follows the usual rules, and only ever removes Y2Y's item. The provider's service and item are never touched.</li>
+</ul>
+<pre><span class="k">y2y add-external</span> <span class="c">"https://maps.gov.bc.ca/arcgis/rest/services/whse/bcgw_pub_whse_wildlife_inventory/MapServer/8"</span>
+<span class="k">start</span> "$env:Y2Y_ROOT\queue\processing\pending.xlsx"   <span class="c"># fill the row, set ready=TRUE, close Excel</span>
+<span class="k">y2y ingest --approve</span></pre>
+
 <h2 class="sec" id="s3"><span class="num">3.</span>Lifecycle</h2>
 
 <h3><code>y2y update</code></h3>
@@ -237,7 +263,10 @@ The library file and the catalogue row are kept either way. Answering no changes
 <span class="k">y2y update</span> ds_01ABC --set update_frequency=annually    <span class="c"># review every 1 April</span>
 <span class="k">y2y update</span> ds_01ABC --set update_frequency=NA          <span class="c"># no more updates expected</span>
 <span class="k">y2y update</span> ds_01ABC --set status=deprecated     <span class="c"># off AGOL, unless still in use</span>
-<span class="k">y2y update</span> ds_01ABC --set status=active         <span class="c"># publishes it again (new item)</span></pre>
+<span class="k">y2y update</span> ds_01ABC --set status=active         <span class="c"># publishes it again (new item)</span>
+<span class="k">y2y update</span> ds_01EXT --set category=<span class="c">"Species"</span> --set subcategory=<span class="c">"Grizzly Bear"</span>   <span class="c"># external layers only</span>
+<span class="k">y2y update</span> ds_01EXT --set source_url=<span class="c">"https://.../MapServer/8"</span>                  <span class="c"># external layers only</span></pre>
+<p>For an external layer (<code>agol_format</code> = <code>external-layer</code>), <code>category</code>, <code>subcategory</code> and <code>source_url</code> can also be set here. Setting a new <code>category</code> clears the old <code>subcategory</code> unless you give one. A new <code>source_url</code> must be the same kind of service as the old one. <code>agol_format</code> cannot be changed to or from <code>external-layer</code>.</p>
 
 <h3><code>y2y rename</code></h3>
 <pre>y2y rename [--actor TEXT] DATASET_ID NEW_PATH</pre>
@@ -427,6 +456,7 @@ The library file and the catalogue row are kept either way. Answering no changes
   <li>a count of items that are not layers (web maps, apps, dashboards).</li>
 </ul>
 <p>If the group can't be read, the report says the audit did not run and the rest of the reconcile is unaffected.</p>
+<p><strong>External services.</strong> Each run also asks the provider's service of every active external layer whether it still answers. The ones that do not are listed under "External services not responding" in the report. Nothing is changed: try the address in a browser, then either set the new address with <code>y2y update &lt;id&gt; --set source_url=...</code> or deprecate the dataset.</p>
 <table>
   <thead><tr><th>Option</th><th>Description</th></tr></thead>
   <tbody>
@@ -541,6 +571,7 @@ any-with-item ──deprecate, in use──&gt; unchanged (layer kept, Deprecate
     <tr><td><code>feature-layer</code></td><td>geopackage</td><td>Hosted Feature Layer (default for GPKG).</td></tr>
     <tr><td><code>imagery-layer</code></td><td>geotiff</td><td>Hosted Imagery Layer (default for GeoTIFF; no-source model).</td></tr>
     <tr><td><code>vector-tile-layer</code></td><td>geopackage</td><td>Vector Tile Layer — needs a steward-built VTPK (§13).</td></tr>
+    <tr><td><code>external-layer</code></td><td>none</td><td>A Y2Y-owned item that points at another organisation's service. Set only by <code>y2y add-external</code> (§2); no data is uploaded.</td></tr>
   </tbody>
 </table>
 <p><strong>Choosing for a vector.</strong> Keep <code>feature-layer</code> when staff need to query, filter, edit or download the data. Consider <code>vector-tile-layer</code> for a backdrop or context layer, or a large layer that is mostly just viewed. A large layer that people still need to download can go up as vector tiles, with its description pointing to the source GeoPackage on SharePoint. About 100 MB (<code>source_size_mb</code> in the review sheet) is a good point to start weighing it, not a hard rule: it depends on the layer. Feature storage costs about 2.4 credits per 10 MB per month; tile storage costs about 1.2 credits per GB per month.</p>
