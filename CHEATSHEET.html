@@ -129,7 +129,8 @@
 <h2 class="sec">Check integrity</h2>
 <pre><span class="k">y2y reconcile</span>                <span class="c"># fast: catalogue ↔ filesystem, and lists datasets due for an update</span>
 <span class="k">y2y reconcile --deep</span>         <span class="c"># recompute checksums</span>
-<span class="k">y2y export-xlsx</span>              <span class="c"># re-render inventory.xlsx (usually automatic)</span></pre>
+<span class="k">y2y export-xlsx</span>              <span class="c"># re-render inventory.xlsx (usually automatic)</span>
+<span class="k">y2y migrate --status</span>         <span class="c"># is the catalogue up to date? (updates are automatic)</span></pre>
 
 <h2 class="sec">Publish to AGOL</h2>
 <pre><span class="k">y2y agol-sync status</span>                         <span class="c"># counts of active rows by sync state</span>

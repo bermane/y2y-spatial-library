@@ -35,7 +35,8 @@ y2y --help                      # or: python -m pipeline
   `validators/`: three-phase ingest (scan, Excel review sheet, approve).
 - `lifecycle.py`: update, rename, refresh, tombstone. `reconcile.py`: drift detection.
 - `db.py`, `schema.sql`, `inventory_manager.py`, `export_xlsx.py`: SQLite catalogue
-  and its xlsx view. `migrations/NNN_*.py`: numbered, one-way.
+  and its xlsx view. `migrations/NNN_*.py`: numbered, one-way;
+  `migrate.py` applies pending ones (011 onward) automatically, after a backup.
 - `agol_*.py`: ArcGIS Online sync (push, pull, reconcile, adopt, unpublish, VTPK).
 - `taxonomy.py`: the 10 categories and Species subcategories.
 

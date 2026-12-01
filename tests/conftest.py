@@ -210,6 +210,14 @@ def populate_dataset(project_tree, valid_gpkg_factory):
 
 
 @pytest.fixture(autouse=True)
+def _backups_go_to_a_temp_folder(tmp_path_factory, monkeypatch):
+    """Never write a catalogue backup into the real software folder."""
+    monkeypatch.setenv(
+        "Y2Y_BACKUP_DIR", str(tmp_path_factory.mktemp("backups")),
+    )
+
+
+@pytest.fixture(autouse=True)
 def _no_default_style_on_push(request, monkeypatch):
     """Keep push tests about push.
 

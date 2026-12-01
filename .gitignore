@@ -19,6 +19,12 @@ queue/archived/**
 !queue/archived/
 !queue/archived/.gitkeep
 
+# --- Catalogue backups ---
+# Copies of inventory.db made automatically before a catalogue
+# migration (pipeline/migrate.py). Kept beside the code, outside the
+# data root, so they stay out of SharePoint. Never in git.
+backups/
+
 # --- AGOL integration local state ---
 # Holds: ~/.y2y/ equivalent files inside the project root, if the
 # steward ever points the AGOL config layer at a project-local

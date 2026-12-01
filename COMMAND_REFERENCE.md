@@ -396,6 +396,35 @@ y2y export-xlsx
 y2y export-xlsx --out /tmp/inventory_snapshot.xlsx
 ```
 
+### `y2y migrate`
+
+```
+y2y migrate [--status]
+```
+
+Bring the catalogue up to date with the installed code. A release can
+change how the catalogue is laid out (a new column, for example); this
+applies every such change the catalogue has not had yet, in order. It
+first saves a copy of `inventory.db` in the `backups` folder of the
+software folder. It does nothing when the catalogue is already current.
+
+**You rarely run this yourself.** `scripts/update_windows.ps1` runs it
+after installing a release, and every `y2y` command makes the same check
+when it starts, so a catalogue is never used out of date.
+
+| Option     | Description |
+| ---------- | ----------- |
+| `--status` | Only list which migrations are applied and which are pending. Changes nothing. |
+
+If a migration fails, the command stops and names the backup. If the
+catalogue is newer than the code (after going back to an earlier
+release), every command is refused until the code is updated.
+
+```bash
+y2y migrate --status
+y2y migrate
+```
+
 ---
 
 ## 6. AGOL setup
@@ -802,6 +831,7 @@ about 1.2 credits per GB per month.
 | `Y2Y_AGOL_CLIENT_ID`  | —       | OAuth client id; required for `login`. Keep out of git. |
 | `Y2Y_AGOL_AUTO_PUSH`  | `true`  | Auto-push on catalogue edits / ingest approvals. `false` = all pushes manual. |
 | `Y2Y_AGOL_PROFILE`    | `y2y`   | Override the cached OAuth profile name. |
+| `Y2Y_BACKUP_DIR`      | `backups` in the software folder | Where the copy of the catalogue goes before a migration. |
 
 Optional config file: `~/.y2y/agol_config.yaml` (portal URL, profile
 name, group name, client id). Resolved group id cached in

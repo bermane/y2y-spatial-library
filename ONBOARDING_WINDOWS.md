@@ -401,8 +401,9 @@ organization until you remove it in step 6.
 
 Ethan publishes each update as a numbered **release** on GitHub (`v0.9.1`,
 `v0.9.2`, ...) and tells you when one is out. You only ever install releases:
-work that is on GitHub but not yet released is never installed. Your **data is
-never touched** by an update (it lives outside git).
+work that is on GitHub but not yet released is never installed. Your **library
+files are never touched** by an update (they live outside git). The catalogue
+is only changed when a release needs it, after a backup (see below).
 
 - **Install the latest release.** From inside `C:\Y2Y\y2y-spatial-library`,
   with OneDrive sync paused and no `y2y` command running:
@@ -412,6 +413,13 @@ never touched** by an update (it lives outside git).
   The script fetches the releases, switches the code to the newest one,
   updates the dependencies if that release changed them, and prints the
   version now installed. Running it when there is nothing new is harmless.
+
+  As its last step it brings your **catalogue** up to date, if the new
+  release changed how the catalogue is laid out. You do nothing: it first
+  saves a copy of `inventory.db` in `C:\Y2Y\y2y-spatial-library\backups`,
+  then prints `catalogue updated` with what it applied. If it prints an
+  error instead, stop, do not run `y2y` commands, and send the message to
+  Ethan. Your catalogue was backed up before any change.
 
 - **Do not use `git pull` or GitHub Desktop's Fetch/Pull to update.** They
   would bring in unreleased work. The script is the only update step. If git
