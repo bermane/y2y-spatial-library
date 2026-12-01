@@ -90,6 +90,11 @@ def test_approve_promotes_a_complete_ready_row(project_tree, valid_gpkg_factory)
     # Pending-only fields don't make it into datasets.
     assert "ready" not in promoted
     assert "target_filename" not in promoted
+    assert "source_size_mb" not in promoted
+    # The catalogue's size is the library file's, in bytes.
+    assert int(promoted["size_bytes"]) == (
+        project_tree["library"] / "Water" / "streams_2024.gpkg"
+    ).stat().st_size
 
     log = inventory_manager.load_changelog(project_tree["db"])
     add_entries = [r for r in log if r["action"] == "add" and r["dataset_id"] == row["dataset_id"]]

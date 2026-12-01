@@ -61,6 +61,7 @@ y2y agol-sync unpublish <id>       # take an active dataset off AGOL; keep row
 
 **`sync_status`:** `unpublished` → `clean` ⇄ `pending_push` / `pending_pull` → `conflict` / `error`
 **`agol_format`:** `feature-layer` (vector) · `imagery-layer` (raster) · `vector-tile-layer` (vector + VTPK)
+**Which one:** `feature-layer` if staff query, filter, edit or download it. Consider `vector-tile-layer` for backdrops, or large layers (around 100 MB and up, see `source_size_mb`; a guide, not a rule) that are mostly viewed. Tiles cost far fewer credits to store.
 **Auto-sync:** edits & approvals publish to AGOL straight away when logged in. Deprecating or tombstoning deletes the layer from AGOL (asks first).
 **Weekly:** `y2y reconcile`, then `y2y agol-sync reconcile`. Keep a copy of `inventory\inventory.db` outside OneDrive.
 

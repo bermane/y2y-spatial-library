@@ -279,6 +279,13 @@ organization until you remove it in step 6.
      pre-filled.
    - `agol_format`, `authoritative`, `target_filename` and `status` are
      pre-filled; adjust if needed. Leave `agol_item_id` empty.
+   - For a vector, think about `agol_format`. Keep `feature-layer` when staff
+     need to query, filter, edit or download the data. Consider
+     `vector-tile-layer` for a backdrop or context layer, or a large layer
+     that is mostly just viewed: feature layers cost far more ArcGIS Online
+     credits to store than tiles. The grey `source_size_mb` column shows the
+     file size. About 100 MB is a good point to start weighing it, but it
+     is not a hard rule and depends on the layer.
    - Set **`ready` = TRUE**.
    - **Save and CLOSE Excel** (approve fails if the file is still open).
 
