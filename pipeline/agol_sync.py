@@ -2641,14 +2641,11 @@ _AUTO_PUSHABLE_STATUSES: frozenset[str] = frozenset({
 # is the whole signal.
 RETIRED_STATUSES: frozenset[str] = frozenset({"deprecated", "tombstoned"})
 
-# Month and day of the two removal reviews each year. A deprecated
-# dataset whose layer is still in use stays on AGOL until the next one.
-# These are the biannual dates of the shared review calendar (quarterly
-# 1 Jan / 1 Apr / 1 Jul / 1 Oct, biannual 1 Apr / 1 Oct, annual 1 Apr).
-# TODO(update-tracking): import the calendar from
-# pipeline/update_tracking.py once that module is on main, so the dates
-# are defined in one place.
-REMOVAL_REVIEW_DATES: tuple[tuple[int, int], ...] = ((4, 1), (10, 1))
+# A deprecated dataset whose layer is still in use stays on AGOL until
+# the next removal review. Reviews fall on the biannual dates of the
+# review calendar shared with update tracking (1 April and 1 October),
+# which is defined once, in ``update_tracking.REVIEW_DATES``.
+REMOVAL_REVIEW_FREQUENCY = "biannually"
 
 
 def is_retired_on_agol(row: dict[str, Any]) -> bool:
@@ -2712,13 +2709,12 @@ def next_removal_review_date(after: Any = None) -> str:
     """
     from datetime import date
 
+    from . import update_tracking
+
     start = after or date.today()
-    candidates = [
-        date(year, month, day)
-        for year in (start.year, start.year + 1)
-        for month, day in REMOVAL_REVIEW_DATES
-    ]
-    return min(d for d in candidates if d > start).isoformat()
+    return update_tracking.next_review_date(
+        REMOVAL_REVIEW_FREQUENCY, start,
+    ).isoformat()
 
 
 def is_removal_review_due(row: dict[str, Any], today: Any = None) -> bool:

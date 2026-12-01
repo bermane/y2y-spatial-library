@@ -190,3 +190,52 @@ def check_temporal_order(start: str | None, end: str | None) -> None:
         raise ValueError(
             f"temporal_end ({end[:10]}) is before temporal_start ({start[:10]})"
         )
+
+
+# --- update tracking ----------------------------------------------------
+
+NO_UPDATES_MARKER = "NA"
+
+# Allowed values of ``update_frequency``. Mirrors the CHECK constraint in
+# pipeline/schema.sql; the review dates each one falls on are in
+# pipeline/update_tracking.py.
+UPDATE_FREQUENCIES: tuple[str, ...] = (
+    NO_UPDATES_MARKER, "quarterly", "biannually", "annually",
+)
+
+
+def parse_update_frequency(value: Any) -> str:
+    """Return the catalogue form of a steward-typed update frequency.
+
+    One of ``NA`` (no updates expected), ``quarterly``, ``biannually``
+    or ``annually``, in any letter case; ``N/A`` is read as ``NA``. The
+    cell is never left empty, so "no updates" is always a deliberate
+    choice, the same as for tags.
+    """
+    if isinstance(value, str):
+        text = value.strip()
+        if is_no_tags_marker(text):
+            return NO_UPDATES_MARKER
+        if text.casefold() in UPDATE_FREQUENCIES:
+            return text.casefold()
+    shown = "empty" if value is None or value == "" else repr(value)
+    raise ValueError(
+        f"update_frequency must be one of {', '.join(UPDATE_FREQUENCIES)} "
+        f"(got {shown}); enter {NO_UPDATES_MARKER} if the dataset is not "
+        f"expected to be updated"
+    )
+
+
+def parse_due_date(value: Any) -> str | None:
+    """Return a typed date as ``YYYY-MM-DDT00:00:00Z``, or ``None`` if empty."""
+    try:
+        return parse_temporal(value)
+    except ValueError as exc:
+        raise ValueError(f"next_update_due: {exc}") from None
+
+
+def format_due_date(value: Any) -> str | None:
+    """Return the date part (``YYYY-MM-DD``) of a stored due date."""
+    if value is None or value == "":
+        return None
+    return str(value)[:10]
