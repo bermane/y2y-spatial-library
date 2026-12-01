@@ -105,6 +105,8 @@ COLUMNS: list[tuple[str, str]] = [
     ("source_crs", "system"),
     ("source_layer", "system"),
     (SOURCE_SIZE_MB_COLUMN, "system"),
+    # Filled by `y2y add-external`; empty for every file-based row.
+    ("source_url", "system"),
     ("file_path", "system"),
     ("library_format", "system"),
     ("library_crs", "system"),

@@ -3,6 +3,7 @@
 Subcommands:
     y2y ingest                        Phase 1 scan of queue/incoming/ → pending.xlsx
     y2y ingest --approve              Phase 2 approval — promote ready rows
+    y2y add-external <url>            Add another organisation's layer to pending.xlsx
     y2y update <id> --set k=v ...     Edit non-locked fields on an inventory row
     y2y rename <id> <new-path>        Move a file within library/ + update inventory
     y2y refresh <id>                  Re-snapshot a library file after in-place edit
@@ -313,6 +314,29 @@ def ingest(ctx: click.Context, approve_flag: bool, actor: str | None) -> None:
     if scan_result.rejected:
         console.print(f"  rejections:   [cyan]{rejected}[/cyan] (see .rejected.yaml sidecars)")
 
+    # --- external reference layers listed in external_layers.txt ---
+    ext = scan_result.external_results
+    if ext is not None:
+        if ext.added:
+            console.print(
+                f"[green]external layers added to the review sheet[/green]: "
+                f"[bold]{len(ext.added)}[/bold]"
+            )
+            for item in ext.added:
+                console.print(f"  · {item.info.name}  ({item.info.url})")
+            if not scan_result.accepted:
+                console.print(
+                    f"  review sheet: [cyan]{scan_result.pending_path}[/cyan]"
+                )
+        if ext.failed:
+            console.print(
+                f"[yellow]external layers needing attention[/yellow]: "
+                f"[bold]{len(ext.failed)}[/bold] "
+                f"(left in external_layers.txt)"
+            )
+            for address, reason in ext.failed:
+                console.print(f"  · {address}: {reason}")
+
     # --- VTPK ingest results (rev 3) ---
     moved: list = []
     if scan_result.vtpk_results:
@@ -338,6 +362,51 @@ def ingest(ctx: click.Context, approve_flag: bool, actor: str | None) -> None:
     # only source datasets were staged.
     if moved:
         _auto_export_xlsx(ctx)
+
+
+# --- external reference layers ----------------------------------------
+
+@cli.command("add-external")
+@click.argument("url")
+@click.pass_context
+def add_external(ctx: click.Context, url: str) -> None:
+    """Add a layer hosted by another organisation to pending.xlsx.
+
+    URL is the public address of an ArcGIS service, ending in
+    FeatureServer, MapServer, ImageServer or VectorTileServer, with an
+    optional layer number (for example .../MapServer/8).
+
+    The data is not downloaded and stays on the provider's server. Fill
+    in the new row in pending.xlsx, set ready to TRUE, then run
+    `y2y ingest --approve`. Publishing creates a Y2Y-owned ArcGIS Online
+    item that points at the provider's service.
+    """
+    from . import external, inventory_manager
+
+    root: Path = ctx.obj["root"]
+    processing = root / "queue" / "processing"
+    db_path, _, _ = _resolve_paths(root)
+
+    try:
+        result = external.add_external(url, processing, db_path)
+    except external.ExternalError as exc:
+        raise click.ClickException(str(exc))
+    except inventory_manager.InventoryLockedError as exc:
+        raise click.ClickException(str(exc))
+
+    info = result.info
+    console.print(
+        f"[green]external layer added to the review sheet[/green] — "
+        f"[bold]{info.name}[/bold]"
+    )
+    console.print(f"  service:      [cyan]{info.url}[/cyan]")
+    console.print(f"  will publish: {info.item_type} (data stays with the provider)")
+    console.print(f"  dataset_id:   {result.dataset_id}")
+    console.print(f"  review sheet: [cyan]{result.pending_path}[/cyan]")
+    console.print(
+        "  Fill in the row (the provider's licence goes in terms_of_use), "
+        "set ready to TRUE, then run `y2y ingest --approve`."
+    )
 
 
 # --- lifecycle: update / rename / refresh / tombstone -----------------
@@ -578,6 +647,10 @@ def refresh(ctx: click.Context, dataset_id: str, actor: str | None) -> None:
 
     The file must still pass canonical validators — refresh refuses to
     record bad state in the inventory.
+
+    For an external layer there is no file: refresh checks that the
+    provider's service still answers and, if the layer was due for an
+    update, moves the due date on.
     """
     from . import lifecycle
 
@@ -751,6 +824,11 @@ def _print_agol_step(step) -> None:
                 else "cyan"
             )
             console.print(f"    [{colour}]{n:3d}[/{colour}]  {bucket}")
+    if report.external_unreachable:
+        console.print(
+            f"    [yellow]{len(report.external_unreachable):3d}[/yellow]  "
+            f"external services not responding"
+        )
     audit = report.group_audit
     if audit is None:
         return
@@ -1835,6 +1913,12 @@ def agol_sync_restyle(
     if not row.get("agol_item_id"):
         raise click.ClickException(
             f"{dataset_id} is not published to AGOL; nothing to restyle"
+        )
+
+    if row.get("agol_format") == "external-layer":
+        raise click.ClickException(
+            f"{dataset_id} is an external layer; it keeps the provider's "
+            f"own style and has no standard style to reset to"
         )
 
     console.print(

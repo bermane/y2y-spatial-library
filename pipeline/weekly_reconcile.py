@@ -315,6 +315,10 @@ def _attention(
         add(buckets.get("pulled_flag", 0),
             "layer was edited on ArcGIS Online",
             "layers were edited on ArcGIS Online", "AGOL drift detected")
+        add(len(agol.report.external_unreachable),
+            "external layer's service is not responding",
+            "external layers' services are not responding",
+            "External services not responding")
         audit = agol.report.group_audit
         if audit is not None:
             if audit.error:
@@ -385,7 +389,8 @@ def _render(
     if agol.ran:
         lines.extend(agol.report.report_lines)
         text = "\n".join(agol.report.report_lines)
-        if "## ArcGIS Online sync" not in text:
+        if ("## ArcGIS Online sync" not in text
+                and "## External services" not in text):
             quiet.append("ArcGIS Online sync")
         if "## Group audit" not in text:
             quiet.append("Atlas group audit")

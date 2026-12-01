@@ -66,6 +66,7 @@ DATASETS_COLUMNS: tuple[str, ...] = (
     "raster_width", "raster_height", "pixel_size_x", "pixel_size_y",
     # source provenance
     "source_format", "source_filename", "source_crs", "source_layer",
+    "source_url",
 )
 
 # Backwards-compat alias used by tests + pending_sheet historically.
