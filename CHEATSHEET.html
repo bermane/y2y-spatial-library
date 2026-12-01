@@ -117,6 +117,12 @@
 <span class="k">y2y agol-sync status</span>                                  <span class="c"># clean = published; unpublished = push it by hand</span></pre>
 <div class="note">Sheet colours: <strong>blue</strong> = you fill, goes to ArcGIS Online · <strong>orange</strong> = you fill, stays in the catalogue · <strong>grey / mauve</strong> = don't touch (lighter shade = optional; see the <code>legend</code> tab). <code>tags</code>: separate with <code>;</code>, or enter <code>NA</code> for none. <code>category</code> must be one of the 10 exact names (reference §2). Rasters need <code>classification</code>: <code>continuous</code> or <code>categorical</code>. <code>update_frequency</code>: <code>quarterly</code>, <code>biannually</code> or <code>annually</code>, or leave <code>NA</code> if no updates are expected.</div>
 
+<h2 class="sec">Add a layer another organisation hosts &nbsp;·&nbsp; no download, no storage credits</h2>
+<pre><span class="k">y2y add-external</span> <span class="c">"https://.../MapServer/8"</span>            <span class="c"># the service URL from the provider's item page → pending.xlsx</span>
+<span class="k">start</span> "$env:Y2Y_ROOT\queue\processing\pending.xlsx"  <span class="c"># fill fields, set ready=TRUE, close Excel</span>
+<span class="k">y2y ingest --approve</span>                                  <span class="c"># catalogue row + our own AGOL item pointing at their service</span></pre>
+<div class="note">Or save the URLs, one per line, in <code>queue\incoming\external_layers.txt</code> and run <code>y2y ingest</code>: each one becomes a row in pending.xlsx.<br>Put the provider's licence in <code>terms_of_use</code>. Leave <code>agol_format</code> (<code>external-layer</code>), <code>source_url</code> and <code>target_filename</code> alone. All other fields work as for a file, including <code>update_frequency</code>. Change its category later with <code>y2y update &lt;id&gt; --set category="…"</code>. When it is due for an update, check the provider's layer, then <code>y2y refresh &lt;id&gt;</code>.</div>
+
 <h2 class="sec">Edit · move · remove</h2>
 <pre><span class="k">y2y update</span> &lt;id&gt; --set summary=<span class="c">"…"</span> --set tags=<span class="c">"a;b;c"</span>   <span class="c"># change metadata fields</span>
 <span class="k">y2y rename</span> &lt;id&gt; <span class="c">"Water/streams_v2.gpkg"</span>                <span class="c"># move within library/</span>
@@ -155,7 +161,7 @@
 <table>
   <tbody>
     <tr><th>sync_status</th><td><code>unpublished</code> → <code>clean</code> ⇄ <code>pending_push</code> / <code>pending_pull</code> → <code>conflict</code> / <code>error</code></td></tr>
-    <tr><th>agol_format</th><td><code>feature-layer</code> (vector) · <code>imagery-layer</code> (raster) · <code>vector-tile-layer</code> (vector + VTPK)</td></tr>
+    <tr><th>agol_format</th><td><code>feature-layer</code> (vector) · <code>imagery-layer</code> (raster) · <code>vector-tile-layer</code> (vector + VTPK) · <code>external-layer</code> (another organisation's service, set by <code>y2y add-external</code>)</td></tr>
     <tr><th>Which one</th><td><code>feature-layer</code> if staff query, filter, edit or download it. Consider <code>vector-tile-layer</code> for backdrops, or large layers (around 100 MB and up, see <code>source_size_mb</code>; a guide, not a rule) that are mostly viewed. Tiles cost far fewer credits to store.</td></tr>
     <tr><th>Auto-sync</th><td>Edits &amp; approvals publish to AGOL straight away when logged in. Tombstoning deletes the layer from AGOL (asks first). Deprecating deletes it only if nothing uses it; otherwise it stays, marked Deprecated, until the 1 April / 1 October review (delete with <code>agol-sync unpublish</code>, or <code>y2y snooze</code>).</td></tr>
     <tr><th>Weekly</th><td><code>y2y reconcile</code>, then <code>y2y agol-sync reconcile</code>. Keep a copy of <code>inventory\inventory.db</code> outside OneDrive.</td></tr>

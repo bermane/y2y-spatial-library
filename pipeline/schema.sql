@@ -83,10 +83,14 @@ CREATE TABLE IF NOT EXISTS datasets (
                                     'Demographics & Socioeconomic Data'
                                 )),
     subcategory             TEXT,                            -- nullable; only Species has subs (enforced in code, not schema)
-    file_path               TEXT NOT NULL,                   -- relative to library/spatial/
+    -- NULL only for an external reference layer (agol_format =
+    -- 'external-layer'), which has no library file. The table CHECK at
+    -- the end keeps it, and the intrinsic snapshot columns, required for
+    -- every other row.
+    file_path               TEXT,                            -- relative to library/spatial/
     -- The file as stored in the library (source_format is the file as
     -- it arrived). Renamed from `format` by migration 012.
-    library_format          TEXT NOT NULL
+    library_format          TEXT
                                 CHECK (library_format IN ('geopackage', 'geotiff')),
 
     -- [type-agnostic] Extrinsic metadata (Dublin Core+) ------------------
@@ -202,6 +206,8 @@ CREATE TABLE IF NOT EXISTS datasets (
     --   vector-tile-layer   → upload steward-built VTPK + publish
     --                         (no intermediate hosted feature layer)
     --   imagery-layer       → arcgis.raster.publish_hosted_imagery_layer
+    --   external-layer      → a Y2Y-owned item that points at source_url;
+    --                         no data is uploaded (pipeline/external.py)
     -- Pre-filled by ingest._build_row() from format; editable later
     -- via `y2y update <id> --set agol_format=...`. Added as
     -- agol_target by migration 007; renamed to agol_format by
@@ -210,7 +216,8 @@ CREATE TABLE IF NOT EXISTS datasets (
                                 CHECK (agol_format IS NULL OR agol_format IN (
                                     'feature-layer',
                                     'vector-tile-layer',
-                                    'imagery-layer'
+                                    'imagery-layer',
+                                    'external-layer'
                                 )),
     -- Set by the AGOL sync when a deprecated dataset's layer is kept on
     -- AGOL (marked Deprecated) because it is still in use: the date
@@ -223,12 +230,13 @@ CREATE TABLE IF NOT EXISTS datasets (
     -- Captured at promote-time from the canonical file. Reconcile compares
     -- these to the file on disk; mismatch is "drift" (auto-resolved if the
     -- file still passes canonical validators, see DESIGN.md §2).
-    checksum_sha256         TEXT NOT NULL,
-    size_bytes              INTEGER NOT NULL,
-    mtime                   TEXT NOT NULL,                   -- ISO-8601 UTC
-    library_crs             TEXT NOT NULL,                   -- canonical CRS (ESRI:102008 today); renamed from `crs` by migration 012
+    -- NULL for an external reference layer (no library file).
+    checksum_sha256         TEXT,
+    size_bytes              INTEGER,
+    mtime                   TEXT,                            -- ISO-8601 UTC
+    library_crs             TEXT,                            -- canonical CRS (ESRI:102008 today); renamed from `crs` by migration 012
     geographic_extent_bbox  TEXT,                            -- 'minx,miny,maxx,maxy' in canonical CRS
-    classification          TEXT NOT NULL
+    classification          TEXT
                                 CHECK (classification IN ('vector', 'continuous', 'categorical')),
 
     -- [spatial-specific] Spatial properties ------------------------------
@@ -248,7 +256,29 @@ CREATE TABLE IF NOT EXISTS datasets (
                                 )),
     source_filename         TEXT,                            -- original filename in queue/incoming/
     source_crs              TEXT,                            -- raw CRS as captured (may be projection name without auth code)
-    source_layer            TEXT                             -- layer name; null in Phase A (single-layer only)
+    source_layer            TEXT,                            -- layer name; null in Phase A (single-layer only)
+
+    -- [type-agnostic] External reference layers (DESIGN.md §15) -----------
+    -- The provider's public service address. Set only when agol_format =
+    -- 'external-layer'. Added by migration 015.
+    source_url              TEXT,
+
+    -- An external reference layer has a source_url and no library file.
+    -- Every other row has a library file and its intrinsic snapshot.
+    CHECK (
+        (agol_format = 'external-layer' AND source_url IS NOT NULL)
+        OR (
+            COALESCE(agol_format, '') <> 'external-layer'
+            AND source_url IS NULL
+            AND file_path IS NOT NULL
+            AND library_format IS NOT NULL
+            AND checksum_sha256 IS NOT NULL
+            AND size_bytes IS NOT NULL
+            AND mtime IS NOT NULL
+            AND library_crs IS NOT NULL
+            AND classification IS NOT NULL
+        )
+    )
 ) STRICT;
 
 
