@@ -21,20 +21,22 @@ start "$env:Y2Y_ROOT\queue\processing\pending.xlsx"  # fill fields, set ready=TR
 y2y ingest --approve                                  # validate + file into library + catalogue + publish
 y2y agol-sync status                                  # clean = published; unpublished = push it by hand
 ```
-Sheet colours: **blue** = you fill, goes to ArcGIS Online · **orange** = you fill, stays in the catalogue · **grey / mauve** = don't touch (lighter shade = optional; see the `legend` tab). `tags`: separate with `;`, or enter `NA` for none. `category` must be one of the 10 exact names (reference §2). Rasters need `classification`: `continuous` or `categorical`.
+Sheet colours: **blue** = you fill, goes to ArcGIS Online · **orange** = you fill, stays in the catalogue · **grey / mauve** = don't touch (lighter shade = optional; see the `legend` tab). `tags`: separate with `;`, or enter `NA` for none. `category` must be one of the 10 exact names (reference §2). Rasters need `classification`: `continuous` or `categorical`. `update_frequency`: `quarterly`, `biannually` or `annually`, or leave `NA` if no updates are expected.
 
 ### Edit / move / remove
 ```powershell
 y2y update <id> --set summary="…" --set tags="a;b;c"   # change metadata fields
 y2y rename <id> "Water/streams_v2.gpkg"                # move within library/
 y2y refresh <id>                                       # re-stat after in-place edit
+y2y snooze <id>                                        # update not ready yet: ask again at the next review date
+y2y update <id> --set update_frequency=annually        # NA / quarterly / biannually / annually
 y2y update <id> --set status=deprecated                # retire: off AGOL, file + row kept
 y2y tombstone <id> --reason "…"                        # soft-delete + erase file, off AGOL
 ```
 
 ### Check integrity
 ```powershell
-y2y reconcile                # fast: catalogue ↔ filesystem
+y2y reconcile                # fast: catalogue ↔ filesystem, and lists datasets due for an update
 y2y reconcile --deep         # recompute checksums
 y2y export-xlsx              # re-render inventory.xlsx (usually automatic)
 ```
@@ -63,5 +65,6 @@ y2y agol-sync unpublish <id>       # take an active dataset off AGOL; keep row
 **`agol_format`:** `feature-layer` (vector) · `imagery-layer` (raster) · `vector-tile-layer` (vector + VTPK)
 **Auto-sync:** edits & approvals publish to AGOL straight away when logged in. Deprecating or tombstoning deletes the layer from AGOL (asks first).
 **Weekly:** `y2y reconcile`, then `y2y agol-sync reconcile`. Keep a copy of `inventory\inventory.db` outside OneDrive.
+**Update reviews:** 1 Jan, 1 Apr, 1 Jul, 1 Oct (quarterly) · 1 Apr, 1 Oct (biannually) · 1 Apr (annually). For each dataset under "Updates due" in the reconcile report: `y2y snooze <id>`, or bring in the update (correction: edit the file + `y2y refresh <id>`; new edition: ingest it, then deprecate the old one).
 
 > **Tip:** `y2y <command> --help` shows every option. First-time AGOL setup: `y2y agol-sync login` then `y2y agol-sync init-categories` (see reference doc §5).

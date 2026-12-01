@@ -330,6 +330,8 @@ placeholder metadata would erode that invariant over time.
 | `sync_status`        | enum              | yes      | One of `clean`, `pending_push`, `pending_pull`, `conflict`, `error`, `unpublished` (schema CHECK). Defaults to `unpublished`. AGOL integration (§15). |
 | `agol_format`        | enum              | no       | Publish-target intent: `feature-layer` / `vector-tile-layer` / `imagery-layer`. Pre-filled at ingest from format; editable via `y2y update`. AGOL integration (§15). |
 | `authoritative`      | boolean (INTEGER 0/1) | yes  | Whether this dataset is the authoritative copy. Defaults to yes (1): the library exists to hold authoritative datasets, and the steward sets no for the exceptions. Shown and typed as `yes` / `no`. Added by migration 011. Every push makes the AGOL item's content status match: yes sets `org_authoritative` (the "Authoritative" badge), no clears an authoritative status and leaves any other status (`deprecated`) alone. Setting it needs an administrator or a role with the privilege to mark content as authoritative; if AGOL refuses, the push still succeeds and the refusal is recorded as an `[agol]` warning in `internal_notes` and the changelog. The badge is push-only: it is not part of drift detection or `pull`. |
+| `update_frequency` | enum | yes | Steward-declared: how often the dataset is expected to be updated. One of `NA` (no update schedule; the default, and the same marker as `tags`), `quarterly`, `biannually`, `annually` (schema CHECK). Required in the review sheet, pre-filled `NA`. Added by migration 013. Catalogue only, never sent to AGOL. See §10, "Update tracking". |
+| `next_update_due` | ISO-8601 datetime | no | Pipeline-filled: the fixed review date the dataset next comes up on; null when there is no schedule. Set at approve, moved to the following review date by `y2y snooze` and by a steward-run `y2y refresh` of a dataset that was due. Stored as `YYYY-MM-DDT00:00:00Z`, shown as `YYYY-MM-DD`. Added by migration 013. |
 | `internal_notes`     | string            | no       | Free-form. Renamed from the pre-migration `notes` column to make its private-audience nature explicit (the steward writes here; AGOL never sees it). Don't encode structured data; add a column instead. |
 
 #### Spatial properties (computed at promote / refresh)
@@ -421,7 +423,7 @@ hue; required is the darker shade. Columns are laid out in colour order:
 | Yellow | Review control | `ready` (defaults to `FALSE`) | Flip to `TRUE` when the row is fully filled in |
 | Blue | Steward-filled, published to AGOL, required | `category`, `title`, `summary`, `description`, `tags`, `terms_of_use`, `acknowledgements`, `agol_format`, `authoritative` | Fill in. `category`, `agol_format` and `authoritative` (yes) are pre-filled: confirm or correct. `tags` takes `NA` for none. |
 | Light blue | Steward-filled, published to AGOL, optional | `subcategory` | Species only |
-| Orange | Steward-filled, stays in the catalogue, required | `target_filename` (auto-proposed), `classification` (auto-set to `vector`; required for raster), `status`, `data_steward` | Confirm; supply when needed |
+| Orange | Steward-filled, stays in the catalogue, required | `target_filename` (auto-proposed), `classification` (auto-set to `vector`; required for raster), `status`, `data_steward`, `update_frequency` (pre-filled `NA`) | Confirm; supply when needed |
 | Light orange | Steward-filled, stays in the catalogue, optional | `temporal_start`, `temporal_end`, `notes` | Fill in if applicable |
 | Grey | Filled by the pipeline | In this order: `date_added`, `date_modified`; the file as it arrived (`source_filename`, `source_format`, `source_crs`, `source_layer`); the file as stored in the library (`file_path`, `library_format`, `library_crs`); then `dataset_id` and the technical snapshot (`checksum_sha256`, `size_bytes`, `mtime`, `geographic_extent_bbox`). The source columns and `date_added` are filled at scan, the rest at approve. | None. These are forensic; editing breaks audit |
 | Mauve | Written by the AGOL sync | `agol_item_id` | None. Approve rejects a row where it has been typed in |
@@ -603,8 +605,8 @@ The admitted fields are deliberately narrow:
 - **Allowed:** `title`, `data_steward`, `summary`, `description`,
   `tags`, `terms_of_use`, `acknowledgements`, `agol_item_id`,
   `internal_notes`, `classification`, `agol_format`, `authoritative`,
-  `temporal_start`, `temporal_end`, plus `status` transitions
-  between `active` and `deprecated`. `tags`, `authoritative` and the
+  `temporal_start`, `temporal_end`, `update_frequency`, plus
+  `status` transitions between `active` and `deprecated`. `tags`, `authoritative` and the
   temporal columns follow the same rules as the review sheet.
   `agol_item_id` stays updatable only so a manually published item
   can be wired in before `y2y agol-sync adopt`; normally the push
@@ -663,6 +665,53 @@ In practice the steward rarely runs this manually: `y2y reconcile`
 auto-applies refresh to drift findings whose files pass validators
 (see §2). The CLI is there for one-off use after an in-place edit
 when you don't want to wait for the next reconcile cycle.
+
+### Update tracking: fixed review dates, snooze, and the reminder
+
+Some datasets are re-issued on a schedule (yearly protected-area
+releases, for example). The catalogue records that expectation so the
+steward is reminded instead of having to remember.
+
+- **One steward-filled column.** `update_frequency` is `NA`,
+  `quarterly`, `biannually` or `annually`. A short list of words keeps
+  the steward's choice simple.
+- **Fixed review dates.** Reviews do not depend on when a dataset was
+  added or last updated. They fall on set dates in the year, so every
+  dataset that needs a look comes up at the same time: quarterly on
+  1 January, 1 April, 1 July and 1 October; biannually on the Q2 and
+  Q4 dates, 1 April and 1 October; annually on 1 April. The dates are
+  defined once, in `update_tracking.REVIEW_DATES`. Other date-driven
+  reminders, such as a biannual report on deprecated layers still on
+  AGOL, should read the same constant so the steward has one calendar.
+- **`next_update_due` is the pipeline's bookkeeping.** It holds the
+  review date a dataset next comes up on, and is what lets a dataset
+  the steward has dealt with drop off the list until the next date.
+  Approve sets it to the first review date after the day of approval,
+  skipping one that is within 30 days (a dataset just ingested is
+  current). Changing the frequency resets it to that frequency's next
+  review date; `NA` clears it. The steward never types it.
+- **The reminder is read-only.** `pipeline/update_tracking.py` works
+  out which active datasets are due (review date today or earlier) or
+  come due within 30 days, and renders that as report lines.
+  `y2y reconcile` appends them to its report and prints the counts.
+  The module takes a catalogue path and returns lines, the same shape
+  as the group audit (§15), so a future single reconcile command can
+  call it unchanged. Being due is a reminder, not a fault in the
+  library, so it is not counted in the reconcile findings.
+  Deprecated and tombstoned datasets are never listed.
+- **The steward's choices for a due dataset.** `y2y snooze <id>` moves
+  it to its next review date (`--until` picks another date); a
+  correction is an in-place edit plus `y2y refresh`, which moves it on
+  because the dataset was due; a new edition is a new dataset, and
+  deprecating the old one ends its reminders; setting the frequency to
+  `NA` ends the schedule.
+- **Nothing is cleared without the steward.** The refresh that
+  reconcile runs for canonical drift never moves a review date; only a
+  refresh the steward runs does, and only when the dataset was due.
+- **Catalogue only.** Neither column is sent to AGOL. A change to
+  `update_frequency` alone, and `snooze`, do not mark the row
+  `pending_push` and attempt no push. Snooze is logged as an `update`
+  on `next_update_due`, so the changelog `action` list is unchanged.
 
 ### Tombstone is irreversible by design
 

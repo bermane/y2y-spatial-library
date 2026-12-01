@@ -88,6 +88,14 @@ FIELD_NOTES: dict[str, str] = {
         "The period the data covers. Use YYYY, YYYY-MM or YYYY-MM-DD. "
         "Leave empty if it does not apply."
     ),
+    "update_frequency": (
+        "How often the dataset is expected to be updated: quarterly, "
+        "biannually or annually. Pre-filled NA, which means no updates are "
+        "expected. The cell cannot be left empty. Reviews come up together "
+        "on fixed dates: 1 January, 1 April, 1 July and 1 October for "
+        "quarterly; 1 April and 1 October for biannually; 1 April for "
+        "annually. The weekly reconcile report lists the datasets to review."
+    ),
     "source_* / library_*": (
         "source_filename, source_format and source_crs describe the file as "
         "it arrived. library_format and library_crs describe the file as "
