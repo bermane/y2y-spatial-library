@@ -1153,6 +1153,41 @@ def _safe_move(item: Any, folder: Any, properties: dict[str, Any]) -> None:
         ))
 
 
+def _write_item_metadata(item: Any, item_props: dict[str, Any]) -> None:
+    """Write the steward-authored metadata onto a published AGOL item.
+
+    Two adjustments to a plain ``item.update``, both read from the item
+    as it stands on AGOL:
+
+    * ``typeKeywords``: an update replaces the whole list, so AGOL's own
+      keywords (for example ``Tiled Imagery``) are sent back along with
+      ours. Only the ``Y2Y`` ones are replaced.
+    * ``tags``: an empty value is left out when the item has no tags to
+      clear, because sending one can leave a single blank tag behind.
+    """
+    props = dict(item_props)
+
+    existing_keywords = getattr(item, "typeKeywords", None)
+    if "typeKeywords" in props and isinstance(existing_keywords, (list, tuple)):
+        ours = list(props["typeKeywords"] or [])
+        kept = [
+            kw for kw in existing_keywords
+            if isinstance(kw, str)
+            and kw != "Y2Y" and not kw.startswith("Y2Y:")
+            and kw not in ours
+        ]
+        props["typeKeywords"] = kept + ours
+
+    if "tags" in props and not props["tags"]:
+        existing_tags = getattr(item, "tags", None)
+        if isinstance(existing_tags, (list, tuple)) and not any(
+            str(tag).strip() for tag in existing_tags
+        ):
+            del props["tags"]
+
+    item.update(item_properties=props)
+
+
 def _reconcile_source_item(
     source_item: Any,
     dataset_id: str,
@@ -1638,13 +1673,13 @@ def _publish_feature_layer(
             # apply the full steward-authored metadata. push() will
             # then apply sharing to it as if it were the service.
             _safe_move(gpkg_item, folder_obj or folder, properties)
-            gpkg_item.update(item_properties=item_props)
+            _write_item_metadata(gpkg_item, item_props)
             return gpkg_item
         # Normal path: hosted service was published. Move it to the
         # category folder (publish() places it in My Content root by
         # default) and apply the full metadata.
         _safe_move(service_item, folder_obj or folder, properties)
-        service_item.update(item_properties=item_props)
+        _write_item_metadata(service_item, item_props)
         _enable_export(service_item, properties)
         return service_item
 
@@ -1718,7 +1753,7 @@ def _publish_feature_layer(
     # service is a no-op AGOL-side. Required *after* any data
     # refresh in case AGOL's publish() reset any service-level
     # properties.
-    service.update(item_properties=item_props)
+    _write_item_metadata(service, item_props)
 
     # Enforce folder placement on every push, not just on create.
     # Services published in prior runs (or by hand in the AGOL UI)
@@ -1848,7 +1883,7 @@ def _publish_imagery_layer(
         # Move to the category folder + apply the full
         # steward-authored metadata.
         _safe_move(service_item, folder_obj or folder, properties)
-        service_item.update(item_properties=item_props)
+        _write_item_metadata(service_item, item_props)
         return service_item
 
     # ----- update path -----
@@ -1876,7 +1911,7 @@ def _publish_imagery_layer(
             ))
 
     # Apply / re-apply full steward-authored metadata to the service.
-    service.update(item_properties=item_props)
+    _write_item_metadata(service, item_props)
 
     # Enforce folder placement on every push (idempotent — same
     # rationale as in _publish_feature_layer's update path).
@@ -2007,7 +2042,7 @@ def _publish_vector_tile_layer(
             ) from exc
 
         _safe_move(service_item, folder_obj or folder, properties)
-        service_item.update(item_properties=item_props)
+        _write_item_metadata(service_item, item_props)
         return service_item
 
     # ----- update path -----
@@ -2049,7 +2084,7 @@ def _publish_vector_tile_layer(
 
     # Apply / re-apply the full steward-authored metadata to the
     # service. Idempotent.
-    service.update(item_properties=item_props)
+    _write_item_metadata(service, item_props)
 
     # Enforce folder placement on every push (idempotent — same
     # rationale as in _publish_feature_layer's update path).
@@ -4299,7 +4334,7 @@ def reconcile_bidirectional(
             _record(ReconcileOutcome(
                 dataset_id=did, title=title,
                 sync_status_before=status, sync_status_after=status,
-                bucket="skipped",
+                bucket="would_remove",
                 note=(
                     f"dry-run: would remove AGOL item "
                     f"{row.get('agol_item_id')!r} ({why})"
@@ -4386,7 +4421,7 @@ def reconcile_bidirectional(
                 _record(ReconcileOutcome(
                     dataset_id=did, title=title,
                     sync_status_before=status, sync_status_after=status,
-                    bucket="skipped",
+                    bucket="would_push",
                     note="dry-run: would push",
                 ))
                 continue
@@ -4510,7 +4545,7 @@ def reconcile_bidirectional(
                 _record(ReconcileOutcome(
                     dataset_id=did, title=title,
                     sync_status_before=status, sync_status_after=status,
-                    bucket="skipped",
+                    bucket="would_push",
                     note="dry-run: would retry push",
                 ))
                 continue
@@ -4607,6 +4642,8 @@ _RECONCILE_BUCKET_ORDER: tuple[str, ...] = (
     "kept_deprecated",
     "pushed",
     "error_retry_ok",
+    "would_remove",
+    "would_push",
     "clean_confirmed",
     "kept_waiting",
     "skipped",
@@ -4633,6 +4670,11 @@ _RECONCILE_BUCKET_HEADINGS: dict[str, str] = {
         "Pushed successfully (pending_push → clean)",
     "error_retry_ok":
         "Error retry succeeded (error → clean)",
+    "would_remove":
+        "Dry run: would be removed from AGOL, or kept marked Deprecated "
+        "if still in use",
+    "would_push":
+        "Dry run: would be pushed to AGOL",
     "clean_confirmed":
         "Clean rows confirmed unchanged on AGOL",
     "skipped":

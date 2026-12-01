@@ -185,9 +185,12 @@ CATEGORY_KEYWORDS: dict[str, tuple[KeywordEntry, ...]] = {
         "corridor", "corridors", "linkage", "linkages",
         "connectivity", "permeability", "resistance",
         "telemetry", "movement", "movements", "barrier", "barriers",
+        # Here, not under Species: Species needs a subcategory, and
+        # "wildlife" on its own names no species.
+        "wildlife",
     ),
     "Species": (
-        "species", "habitat", "wildlife",
+        "species", "habitat",
         "caribou", "elk", "goat", "grizzly", "bear",
         "wolverine", "wolf",
         "salmon", "trout", "fish",
