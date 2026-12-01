@@ -198,7 +198,34 @@ def test_keeps_columns_added_or_renamed_by_other_migrations(tmp_path) -> None:
             conn.execute("UPDATE datasets SET review_cycle = 'weekly'")
 
 
-def test_fresh_catalogue_only_records_the_migration(project_tree) -> None:
+def test_applied_automatically_with_the_other_pending_migrations(tmp_path) -> None:
+    """pipeline/migrate.py picks 015 up like any other migration."""
+    from pipeline import migrate
+
+    db_path = tmp_path / "inventory.db"
+    _old_catalogue(db_path)
+    with closing(sqlite3.connect(db_path)) as conn:
+        conn.executemany(
+            "INSERT INTO schema_migrations (version, description, applied_at) "
+            "VALUES (?, 'earlier', '2026-11-26T00:00:00Z')",
+            [(m.version,) for m in migrate.known_migrations() if m.version < "015"],
+        )
+        conn.commit()
+    assert [m.version for m in migrate.status(db_path).pending] == ["015"]
+
+    result = migrate.apply_pending(db_path, backup_dir=tmp_path / "backups")
+
+    assert [m.version for m in result.applied] == ["015"]
+    assert result.backup_path is not None and result.backup_path.exists()
+    assert "source_url" in _columns(db_path)
+    assert migrate.status(db_path).pending == []
+
+
+def test_fresh_catalogue_only_records_the_migration(project_tree, monkeypatch) -> None:
+    # A catalogue made by an older build that already had the column but
+    # no "already migrated" stamp (see pipeline/migrate.stamp_fresh).
+    from pipeline import migrate
+    monkeypatch.setattr(migrate, "stamp_fresh", lambda conn: None)
     db_path = project_tree["db"]
     from pipeline import db as _db
     with _db.connect(db_path):
