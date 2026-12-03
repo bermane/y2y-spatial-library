@@ -39,9 +39,12 @@ y2y rename <id> "Water/streams_v2.gpkg"                # move within library/
 y2y refresh <id>                                       # re-stat after in-place edit
 y2y snooze <id>                                        # update not ready yet: ask again at the next review date
 y2y update <id> --set update_frequency=annually        # NA / quarterly / biannually / annually
+y2y apply-edits                                        # bring in edits made in inventory.xlsx (many datasets at once)
 y2y update <id> --set status=deprecated                # retire: off AGOL unless in use, file + row kept
 y2y tombstone <id> --reason "…"                        # soft-delete + erase file, off AGOL
 ```
+
+Many datasets at once: open `inventory\inventory.xlsx`, edit the **blue** and **orange** columns, save, **close Excel**, then run `y2y apply-edits`. It lists every change and asks before applying. `y2y apply-edits --dry-run` only lists.
 
 ### Weekly check
 ```powershell

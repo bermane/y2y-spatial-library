@@ -129,8 +129,10 @@
 <span class="k">y2y refresh</span> &lt;id&gt;                                       <span class="c"># re-stat after in-place edit</span>
 <span class="k">y2y snooze</span> &lt;id&gt;                                        <span class="c"># update not ready yet: ask again at the next review date</span>
 <span class="k">y2y update</span> &lt;id&gt; --set update_frequency=annually        <span class="c"># NA / quarterly / biannually / annually</span>
+<span class="k">y2y apply-edits</span>                                        <span class="c"># bring in edits made in inventory.xlsx (many datasets at once)</span>
 <span class="k">y2y update</span> &lt;id&gt; --set status=deprecated                <span class="c"># retire: off AGOL unless in use, file + row kept</span>
 <span class="k">y2y tombstone</span> &lt;id&gt; --reason <span class="c">"…"</span>                       <span class="c"># soft-delete + erase file, off AGOL</span></pre>
+<div class="note">Many datasets at once: open <code>inventory\inventory.xlsx</code>, edit the <strong>blue</strong> and <strong>orange</strong> columns, save, <strong>close Excel</strong>, then run <code>y2y apply-edits</code>. It lists every change and asks before applying. <code>y2y apply-edits --dry-run</code> only lists.</div>
 
 <h2 class="sec">Weekly check</h2>
 <pre><span class="k">y2y reconcile</span>                <span class="c"># everything: files, AGOL sync, Atlas group audit, updates due. One report.</span>

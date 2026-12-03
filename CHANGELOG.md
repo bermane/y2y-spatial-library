@@ -6,6 +6,17 @@ version that is installed.
 
 ## Unreleased
 
+- Edit many datasets at once in Excel. Edit the blue and orange columns of
+  `inventory.xlsx`, save, close Excel, and run the new `y2y apply-edits`. It
+  lists every change and asks before applying. Each change goes through the
+  same checks as `y2y update`, with a changelog entry per dataset; one invalid
+  cell stops the whole batch. The catalogue is backed up first and is still
+  the source of truth. Any column `y2y update` accepts can be edited this
+  way, including columns added in future. `--dry-run` only lists.
+- `inventory.xlsx` has dropdowns on `update_frequency`, `status`,
+  `authoritative`, `agol_format` and `classification`.
+- A sheet with edits that have not been applied is no longer overwritten by
+  other commands. `y2y export-xlsx --discard-edits` throws the edits away.
 - One weekly command. `y2y reconcile` now does the whole weekly check and
   writes ONE report: files against the catalogue, the ArcGIS Online sync
   (push pending changes, retry errors, remove retired layers, flag layers
