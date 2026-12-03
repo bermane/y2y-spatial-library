@@ -306,25 +306,13 @@ def test_file_and_external_rows_approve_together(
     assert by_format["external-layer"]["file_path"] is None
 
 
-def test_cli_add_external(project_tree, bc_service) -> None:
+def test_cli_has_no_command_that_takes_an_address(project_tree, no_network) -> None:
+    # Every ingestion goes through queue/incoming/ (external_layers.txt).
     result = CliRunner().invoke(
         cli, ["--root", str(project_tree["root"]), "add-external", BC_URL],
     )
-    assert result.exit_code == 0, result.output
-    assert "Grizzly Bear Population Units" in result.output
-    rows = pending_sheet.load_pending(
-        project_tree["processing"] / pending_sheet.PENDING_FILENAME
-    )
-    assert [r["source_url"] for r in rows] == [BC_URL]
-
-
-def test_cli_add_external_reports_a_bad_address(project_tree, no_network) -> None:
-    result = CliRunner().invoke(
-        cli,
-        ["--root", str(project_tree["root"]), "add-external", "https://x.org/a.zip"],
-    )
     assert result.exit_code != 0
-    assert "must end in" in result.output
+    assert "No such command" in result.output
 
 
 # --- ArcGIS Online push ------------------------------------------------
@@ -807,3 +795,217 @@ def test_deprecated_external_layer_not_in_use_loses_only_our_item(
     row = inventory_manager.get_dataset(project_tree["db"], dataset_id)
     assert row["agol_item_id"] is None
     assert row["source_url"] == BC_URL
+
+
+# --- WMS and WFS links (BC) ---------------------------------------------
+
+BC_WMS = (
+    "https://openmaps.gov.bc.ca/geo/pub/"
+    "WHSE_WILDLIFE_MANAGEMENT.WCP_FISH_SENSITIVE_WS_POLY/ows"
+    "?service=WMS&request=GetCapabilities"
+)
+BC_WFS = BC_WMS.replace("service=WMS", "service=WFS")
+BC_FSW_SERVICE = (
+    "https://maps.gov.bc.ca/arcgis/rest/services/whse/"
+    "bcgw_pub_whse_wildlife_management/MapServer"
+)
+BC_FSW_LAYERS: dict[str, Any] = {
+    "layers": [
+        {
+            "id": 14,
+            "name": "Fisheries Sensitive Watersheds - Proposed",
+            "description": (
+                "Feature class name is "
+                "'WHSE_WILDLIFE_MANAGEMENT.WCP_FISH_SENSITIVE_WS_PROP_SP'."
+            ),
+        },
+        {
+            "id": 42,
+            "name": "Fisheries Sensitive Watersheds",
+            "description": (
+                "Feature class name is "
+                "'WHSE_WILDLIFE_MANAGEMENT.WCP_FISH_SENSITIVE_WS_POLY'. "
+                "See metadata: https://catalogue.data.gov.bc.ca/dataset/x"
+            ),
+        },
+    ],
+}
+
+
+@pytest.fixture
+def bc_lookup(monkeypatch):
+    """BC's REST services answer the lookup and the layer read."""
+    calls: list[str] = []
+
+    def _fake(url: str, *, timeout: int = 30) -> dict[str, Any]:
+        calls.append(url)
+        if url == BC_FSW_SERVICE + "/layers":
+            return BC_FSW_LAYERS
+        if url == BC_FSW_SERVICE + "/42":
+            return {
+                "id": 42, "name": "Fisheries Sensitive Watersheds",
+                "type": "Feature Layer",
+                "description": BC_FSW_LAYERS["layers"][1]["description"],
+            }
+        return {"error": {"code": 404, "message": "Service not found"}}
+
+    monkeypatch.setattr(external, "fetch_json", _fake)
+    return calls
+
+
+@pytest.mark.parametrize(
+    ("url", "kind"),
+    [
+        (BC_WMS, "WMS"),
+        (BC_WFS, "WFS"),
+        ("https://x.org/geoserver/wms", "WMS"),
+        ("https://x.org/geoserver/ows", "WMS/WFS"),
+        ("https://x.org/a?SERVICE=wfs&REQUEST=GetCapabilities", "WFS"),
+        (BC_URL, None),
+        ("https://x.org/arcgis/rest/services/a/FeatureServer?f=json", None),
+        ("", None),
+    ],
+)
+def test_ogc_kind(url: str, kind: str | None) -> None:
+    assert external.ogc_kind(url) == kind
+
+
+@pytest.mark.parametrize("link", [BC_WMS, BC_WFS, BC_WMS.lower()])
+def test_bc_link_resolves_to_the_rest_layer(bc_lookup, link: str) -> None:
+    resolved = external.resolve_ogc_link(link)
+    assert resolved is not None
+    assert resolved.url == BC_FSW_SERVICE + "/42"
+    assert "ArcGIS REST address found and used" in resolved.note
+    assert "WHSE_WILDLIFE_MANAGEMENT.WCP_FISH_SENSITIVE_WS_POLY" in resolved.note
+
+
+def test_bc_link_naming_the_layer_in_the_query(bc_lookup) -> None:
+    resolved = external.resolve_ogc_link(
+        "https://openmaps.gov.bc.ca/geo/pub/ows?service=WFS&request=GetFeature"
+        "&typeNames=pub:WHSE_WILDLIFE_MANAGEMENT.WCP_FISH_SENSITIVE_WS_POLY"
+    )
+    assert resolved is not None and resolved.url.endswith("/42")
+
+
+def test_plain_address_is_not_resolved(no_network) -> None:
+    assert external.resolve_ogc_link(BC_URL) is None
+
+
+def test_bc_link_without_a_layer_is_refused(no_network) -> None:
+    with pytest.raises(external.ExternalError, match="does not name one layer"):
+        external.resolve_ogc_link(
+            "https://openmaps.gov.bc.ca/geo/ows?SERVICE=WMS&REQUEST=GetCapabilities"
+        )
+
+
+def test_bc_layer_with_no_rest_address_is_refused(bc_lookup) -> None:
+    # The service exists but holds no such layer.
+    with pytest.raises(external.ExternalError, match="no ArcGIS REST address"):
+        external.resolve_ogc_link(BC_WMS.replace("WS_POLY", "WS_OTHER"))
+    # No service for that schema at all.
+    with pytest.raises(external.ExternalError, match="no ArcGIS REST address"):
+        external.resolve_ogc_link(BC_WMS.replace("WHSE_WILDLIFE_MANAGEMENT", "WHSE_NOPE"))
+
+
+def test_bc_layer_found_twice_is_refused(monkeypatch) -> None:
+    twice = {"layers": [dict(BC_FSW_LAYERS["layers"][1], id=n) for n in (7, 42)]}
+    monkeypatch.setattr(external, "fetch_json", lambda url, timeout=30: twice)
+    with pytest.raises(external.ExternalError, match="more than once"):
+        external.resolve_ogc_link(BC_WMS)
+
+
+def test_bc_lookup_failure_is_not_reported_as_missing(monkeypatch) -> None:
+    def _down(url: str, *, timeout: int = 30) -> dict[str, Any]:
+        raise external.ExternalError("could not reach the server: timed out")
+
+    monkeypatch.setattr(external, "fetch_json", _down)
+    with pytest.raises(external.ExternalError, match="try again later"):
+        external.resolve_ogc_link(BC_WMS)
+
+
+def test_other_providers_wms_link_is_refused(no_network) -> None:
+    with pytest.raises(external.ExternalError, match="this is a WMS link"):
+        external.resolve_ogc_link(
+            "https://example.org/geoserver/ows?service=WMS&request=GetCapabilities"
+        )
+
+
+def test_add_external_from_a_bc_wms_link(project_tree, bc_lookup) -> None:
+    result = external.add_external(
+        BC_WMS, project_tree["processing"], project_tree["db"],
+    )
+    row = pending_sheet.load_pending(result.pending_path)[0]
+    # The REST address is what is stored and published, never the WMS link.
+    assert row["source_url"] == BC_FSW_SERVICE + "/42"
+    assert row["title"] == "Fisheries Sensitive Watersheds"
+    assert row["agol_format"] == "external-layer"
+    assert row["notes"].startswith("Added from a BC WMS link")
+    assert result.note == row["notes"]
+    assert result.info.item_type == "Feature Service"
+    # The same layer by its WFS link or its own address is a duplicate.
+    for again in (BC_WFS, BC_FSW_SERVICE + "/42"):
+        with pytest.raises(external.ExternalError, match="already waiting"):
+            external.add_external(
+                again, project_tree["processing"], project_tree["db"],
+            )
+
+
+def test_plain_address_leaves_notes_empty(project_tree, bc_service) -> None:
+    result = external.add_external(
+        BC_URL, project_tree["processing"], project_tree["db"],
+    )
+    assert result.note is None
+    assert pending_sheet.load_pending(result.pending_path)[0]["notes"] is None
+
+
+def test_note_becomes_internal_notes_at_approve(project_tree, bc_lookup) -> None:
+    external.add_external(BC_WMS, project_tree["processing"], project_tree["db"])
+    _fill(
+        project_tree, category="Water", subcategory=None,
+        acknowledgements="Province of British Columbia",
+        description="Fisheries sensitive watersheds.",
+    )
+    outcome = ingest.approve(
+        project_tree["processing"], project_tree["library"],
+        project_tree["db"], actor="tester",
+    )
+    assert outcome.promoted == 1
+    row = inventory_manager.load_inventory(project_tree["db"])[0]
+    assert row["source_url"] == BC_FSW_SERVICE + "/42"
+    assert row["internal_notes"].startswith("Added from a BC WMS link")
+
+
+def test_cli_ingest_says_how_a_bc_wms_link_was_resolved(
+    project_tree, bc_lookup,
+) -> None:
+    (project_tree["incoming"] / external.URL_LIST_FILENAME).write_text(
+        BC_WMS + "\n", encoding="utf-8",
+    )
+    result = CliRunner().invoke(
+        cli, ["--root", str(project_tree["root"]), "ingest"],
+    )
+    assert result.exit_code == 0, result.output
+    flat = " ".join(result.output.split())
+    assert "MapServer/42" in flat.replace(" ", "")
+    assert "ArcGIS REST address found and used" in flat
+
+
+def test_address_list_accepts_bc_wms_links(project_tree, bc_lookup) -> None:
+    list_path = project_tree["incoming"] / external.URL_LIST_FILENAME
+    list_path.write_text(
+        BC_WMS + "\nhttps://example.org/ows?service=WMS\n", encoding="utf-8",
+    )
+    result = ingest.scan(
+        project_tree["incoming"], project_tree["processing"],
+        project_tree["rejected"],
+        library_root=project_tree["library"], db_path=project_tree["db"],
+    )
+    ext = result.external_results
+    assert [a.info.url for a in ext.added] == [BC_FSW_SERVICE + "/42"]
+    assert [address for address, _ in ext.failed] == [
+        "https://example.org/ows?service=WMS",
+    ]
+    assert "this is a WMS link" in ext.failed[0][1]
+    assert list_path.read_text(encoding="utf-8") == (
+        "https://example.org/ows?service=WMS\n"
+    )

@@ -2,8 +2,8 @@
 
 Subcommands:
     y2y ingest                        Phase 1 scan of queue/incoming/ → pending.xlsx
+                                      (files, and addresses in external_layers.txt)
     y2y ingest --approve              Phase 2 approval — promote ready rows
-    y2y add-external <url>            Add another organisation's layer to pending.xlsx
     y2y update <id> --set k=v ...     Edit non-locked fields on an inventory row
     y2y rename <id> <new-path>        Move a file within library/ + update inventory
     y2y refresh <id>                  Re-snapshot a library file after in-place edit
@@ -331,6 +331,8 @@ def ingest(ctx: click.Context, approve_flag: bool, actor: str | None) -> None:
             )
             for item in ext.added:
                 console.print(f"  · {item.info.name}  ({item.info.url})")
+                if item.note:
+                    console.print(f"    {item.note}")
             if not scan_result.accepted:
                 console.print(
                     f"  review sheet: [cyan]{scan_result.pending_path}[/cyan]"
@@ -369,51 +371,6 @@ def ingest(ctx: click.Context, approve_flag: bool, actor: str | None) -> None:
     # only source datasets were staged.
     if moved:
         _auto_export_xlsx(ctx)
-
-
-# --- external reference layers ----------------------------------------
-
-@cli.command("add-external")
-@click.argument("url")
-@click.pass_context
-def add_external(ctx: click.Context, url: str) -> None:
-    """Add a layer hosted by another organisation to pending.xlsx.
-
-    URL is the public address of an ArcGIS service, ending in
-    FeatureServer, MapServer, ImageServer or VectorTileServer, with an
-    optional layer number (for example .../MapServer/8).
-
-    The data is not downloaded and stays on the provider's server. Fill
-    in the new row in pending.xlsx, set ready to TRUE, then run
-    `y2y ingest --approve`. Publishing creates a Y2Y-owned ArcGIS Online
-    item that points at the provider's service.
-    """
-    from . import external, inventory_manager
-
-    root: Path = ctx.obj["root"]
-    processing = root / "queue" / "processing"
-    db_path, _, _ = _resolve_paths(root)
-
-    try:
-        result = external.add_external(url, processing, db_path)
-    except external.ExternalError as exc:
-        raise click.ClickException(str(exc))
-    except inventory_manager.InventoryLockedError as exc:
-        raise click.ClickException(str(exc))
-
-    info = result.info
-    console.print(
-        f"[green]external layer added to the review sheet[/green] — "
-        f"[bold]{info.name}[/bold]"
-    )
-    console.print(f"  service:      [cyan]{info.url}[/cyan]")
-    console.print(f"  will publish: {info.item_type} (data stays with the provider)")
-    console.print(f"  dataset_id:   {result.dataset_id}")
-    console.print(f"  review sheet: [cyan]{result.pending_path}[/cyan]")
-    console.print(
-        "  Fill in the row (the provider's licence goes in terms_of_use), "
-        "set ready to TRUE, then run `y2y ingest --approve`."
-    )
 
 
 # --- lifecycle: update / rename / refresh / tombstone -----------------

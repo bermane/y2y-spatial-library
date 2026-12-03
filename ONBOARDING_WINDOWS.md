@@ -634,17 +634,24 @@ Y2Y gets its own catalogue row and its own ArcGIS Online item, with our
 title, tags, category and terms of use.
 
 ```powershell
-y2y add-external "https://.../MapServer/8"
+notepad "$env:Y2Y_ROOT\queue\incoming\external_layers.txt"
+y2y ingest
 start "$env:Y2Y_ROOT\queue\processing\pending.xlsx"
 y2y ingest --approve
 ```
 
+- Save the addresses, one per line, in the text file `external_layers.txt`
+  in `queue\incoming\`, then run `y2y ingest`. Like every ingestion, it
+  goes through the ingestion folder.
 - The address is the service URL shown under "URL" on the provider's ArcGIS
   Online item page. It ends in `FeatureServer`, `MapServer`, `ImageServer`
   or `VectorTileServer`, sometimes followed by a layer number. Only public
   services work.
-- To add several at once, save the addresses, one per line, in a text file
-  named `external_layers.txt` in `queue\incoming\` and run `y2y ingest`.
+- For a BC government layer you can paste the WMS link from the BC Data
+  Catalogue instead. `y2y ingest` converts it to the ArcGIS address and
+  says so in the row's `notes` column.
+- An address that could not be added stays in the file, and `y2y ingest`
+  prints the reason.
 - In the review sheet, fill the row as for a file and put the provider's
   licence in `terms_of_use`. Leave `agol_format` (`external-layer`),
   `source_url` and `target_filename` as they are. Set `ready` to TRUE, save
@@ -656,7 +663,7 @@ y2y ingest --approve
   layer, then run `y2y refresh <dataset_id>`. The weekly check also tells
   you if the provider's service stops answering.
 
-Full detail is in `COMMAND_REFERENCE.html` under `y2y add-external`.
+Full detail is in `COMMAND_REFERENCE.html` under "External layers".
 
 ---
 

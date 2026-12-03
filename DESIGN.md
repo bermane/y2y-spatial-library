@@ -1900,15 +1900,26 @@ copying the data (`pipeline/external.py`):
   no source item, no storage credit cost, no export setting, no default
   style and no generated thumbnail. Metadata push, pull and drift
   detection work as for any other row because Y2Y owns the item.
-- **Ingest.** `y2y add-external <url>` reads the service's public
-  description and appends a row to `pending.xlsx`; the steward fills it;
-  `y2y ingest --approve` writes the catalogue row. `authoritative` is
-  pre-filled `yes`, as for every dataset. A text file
+- **Ingest.** Every ingestion goes through the ingestion folder; there
+  is no command that takes an address. The steward saves a text file
   `queue/incoming/external_layers.txt` (one address per line, `#` for
-  comments) does the same from the ingestion folder: `y2y ingest` adds
-  each address, removes the ones it added from the file, and deletes the
-  file once it holds no address. It is the only part of the scan that
-  uses the network, and only when the file is there.
+  comments). `y2y ingest` reads each service's public description and
+  appends a row to `pending.xlsx`, removes the addresses it added from
+  the file, and deletes the file once it holds no address; the steward
+  fills the row; `y2y ingest --approve` writes the catalogue row.
+  `authoritative` is pre-filled `yes`, as for every dataset. It is the
+  only part of the scan that uses the network, and only when the file
+  is there.
+- **WMS and WFS links.** ArcGIS REST is what gets published. A WMS layer
+  is never published. A WMS or WFS link is accepted only as a pointer
+  to a layer, for a provider whose ArcGIS REST services can be looked up
+  from it. Today that is British Columbia (`openmaps.gov.bc.ca`): the
+  warehouse name in the link (`<SCHEMA>.<TABLE>`) names the REST service
+  (`bcgw_pub_<schema>`), and each layer of that service states its
+  warehouse name in its description. Exactly one layer must match;
+  nothing is guessed. The row's `notes` says the address was found from
+  the link. No match means the address is refused. Publishing a WFS
+  item as a fallback when no REST address exists is deferred.
 - **Same fields, same lifecycle.** Every steward field, the AGOL
   metadata, `update_frequency` / `next_update_due`, `y2y snooze` and the
   deprecation rules (§ deprecated status) apply to an external row

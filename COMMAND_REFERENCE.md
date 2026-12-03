@@ -147,13 +147,17 @@ start "$env:Y2Y_ROOT\queue\processing\pending.xlsx"   # edit + set ready=TRUE, c
 y2y ingest --approve
 ```
 
-### `y2y add-external`
+### External layers: `external_layers.txt`
 
 ```
-y2y add-external URL
+queue\incoming\external_layers.txt     (one service address per line)
+y2y ingest
 ```
 
-Adds a layer that **another organisation hosts** (for example a
+There is no command that takes an address. Like every other ingestion,
+an external layer goes in through the ingestion folder.
+
+This adds a layer that **another organisation hosts** (for example a
 provincial government map service) as an *external reference layer*.
 The data is not downloaded: it stays on the provider's server and keeps
 streaming from there, so it uses no ArcGIS Online storage credits. What
@@ -161,27 +165,35 @@ Y2Y gets is its own catalogue row and its own ArcGIS Online item, with
 our title, tags, category, summary and terms of use, which we cannot set
 on the provider's item.
 
-`URL` is the public address of an ArcGIS service. It must start with
-`https://` and end in `FeatureServer`, `MapServer`, `ImageServer` or
-`VectorTileServer`, optionally followed by a layer number
+Save a text file named `external_layers.txt` in `queue\incoming\` with
+one service address per line (blank lines and lines starting with `#`
+are ignored), then run `y2y ingest` as usual. An address that was added
+is removed from the file; one that could not be added (wrong address,
+service not answering, already in the catalogue) stays in the file and
+is listed with the reason. When no address is left the file is deleted.
+
+An address is the public address of an ArcGIS service. It must start
+with `https://` and end in `FeatureServer`, `MapServer`, `ImageServer`
+or `VectorTileServer`, optionally followed by a layer number
 (`.../MapServer/8`). You find it on the provider's ArcGIS Online item
 page under "URL". Services that need a login are refused.
 
-The command reads the service's public description and adds one row to
-`pending.xlsx` with `agol_format` = `external-layer` and the address in
-`source_url`. `title`, `description` and `acknowledgements` are
-pre-filled from the service where it provides them. Nothing is written
-to the catalogue yet.
+**WMS and WFS links from the BC Data Catalogue.** A dataset's page there
+gives a WMS link (`https://openmaps.gov.bc.ca/geo/pub/<LAYER>/ows?service=WMS...`),
+not an ArcGIS address. You can paste that link as it is. `y2y ingest`
+looks up the same layer in BC's ArcGIS services and uses that address;
+the `source_url` column shows it, and `notes` is pre-filled with a
+sentence saying it was found from your link. If no ArcGIS address
+exists for the layer, the link stays in the file and the reason is
+printed. A WMS layer itself is never published, and WFS links are not
+supported yet. WMS and WFS links from other providers are refused: find
+the layer's ArcGIS address instead.
 
-**Several at once, from the ingestion folder.** Instead of typing the
-command, save a text file named `external_layers.txt` in
-`queue\incoming\` with one service address per line (blank lines and
-lines starting with `#` are ignored), then run `y2y ingest` as usual.
-Every address becomes a row in `pending.xlsx`, exactly as
-`y2y add-external` would add it. An address that was added is removed
-from the file; one that could not be added (wrong address, service not
-answering, already in the catalogue) stays in the file and is listed
-with the reason. When no address is left the file is deleted.
+For each address, `y2y ingest` reads the service's public description
+and adds one row to `pending.xlsx` with `agol_format` = `external-layer`
+and the address in `source_url`. `title`, `description` and
+`acknowledgements` are pre-filled from the service where it provides
+them. Nothing is written to the catalogue yet.
 
 Then review and approve as for a file:
 
@@ -223,7 +235,10 @@ a library file is different:
   removes Y2Y's item. The provider's service and item are never touched.
 
 ```powershell
-y2y add-external "https://maps.gov.bc.ca/arcgis/rest/services/whse/bcgw_pub_whse_wildlife_inventory/MapServer/8"
+# external_layers.txt holds, for example:
+#   https://maps.gov.bc.ca/arcgis/rest/services/whse/bcgw_pub_whse_wildlife_inventory/MapServer/8
+notepad "$env:Y2Y_ROOT\queue\incoming\external_layers.txt"
+y2y ingest
 start "$env:Y2Y_ROOT\queue\processing\pending.xlsx"   # fill the row, set ready=TRUE, close Excel
 y2y ingest --approve
 ```
@@ -1006,7 +1021,7 @@ any-with-item ──deprecate, in use──> unchanged (layer kept, Deprecated)
 | `feature-layer`     | geopackage    | Hosted Feature Layer (default for GPKG). |
 | `imagery-layer`     | geotiff       | Hosted Imagery Layer (default for GeoTIFF; no-source model). |
 | `vector-tile-layer` | geopackage    | Vector Tile Layer — needs a steward-built VTPK (§13). |
-| `external-layer`    | none          | A Y2Y-owned item that points at another organisation's service. Set only by `y2y add-external` (§2); no data is uploaded. |
+| `external-layer`    | none          | A Y2Y-owned item that points at another organisation's service. Set only for addresses in `external_layers.txt` (§2); no data is uploaded. |
 
 **Choosing for a vector.** Keep `feature-layer` when staff need to query,
 filter, edit or download the data. Consider `vector-tile-layer` for a
