@@ -4,7 +4,7 @@ Releases of the `y2y` pipeline code. The newest release is at the top. Each
 release is a git tag (`vX.Y.Z`) on `main`, and `y2y --version` prints the
 version that is installed.
 
-## Unreleased
+## 0.9.1 - 2026-12-03
 
 - Edit many datasets at once in Excel. Edit the blue and orange columns of
   `inventory.xlsx`, save, close Excel, and run the new `y2y apply-edits`. It
