@@ -18,8 +18,11 @@ An external reference layer solves that without copying the data:
 
 Flow, mirroring the file ingest (DESIGN.md section 8):
 
-1. ``y2y add-external <url>`` reads the service's public description
-   and appends a row to ``queue/processing/pending.xlsx``.
+1. The steward saves the service address in
+   ``queue/incoming/external_layers.txt`` and runs ``y2y ingest``, which
+   reads the service's public description and appends a row to
+   ``queue/processing/pending.xlsx``. The ingest folder is the only way
+   in; there is no command that takes an address.
 2. The steward fills the row and sets ``ready`` to TRUE.
 3. ``y2y ingest --approve`` writes the catalogue row
    (:func:`validate_declarations`, :func:`promote`).
@@ -27,6 +30,11 @@ Flow, mirroring the file ingest (DESIGN.md section 8):
 Only public HTTPS ArcGIS REST services are accepted. A service that
 needs a login would mean storing a credential with the item; that is
 out of scope.
+
+A WMS or WFS link is accepted only as a pointer to a layer: for a
+provider whose ArcGIS REST services can be looked up from it (British
+Columbia), the scan converts it to the ArcGIS REST address and
+says so in the row's ``notes``. A WMS layer itself is never published.
 
 See DESIGN.md section 15, "External reference layers".
 """
@@ -39,7 +47,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Any, NamedTuple
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import parse_qs, urlsplit, urlunsplit
 
 from . import (
     inventory_manager,
@@ -98,6 +106,16 @@ class AddResult(NamedTuple):
     pending_path: Path
     dataset_id: str
     info: ServiceInfo
+    # How the address was found when the steward gave a WMS or WFS link
+    # instead (see :func:`resolve_ogc_link`); None for a plain address.
+    note: str | None = None
+
+
+class Resolved(NamedTuple):
+    """An ArcGIS REST address worked out from a WMS or WFS link."""
+
+    url: str                   # the ArcGIS REST layer address
+    note: str                  # one sentence for the steward
 
 
 def is_external(row: dict[str, Any]) -> bool:
@@ -276,9 +294,164 @@ def check_alive(url: str, *, timeout: int = DEFAULT_TIMEOUT) -> str | None:
     return reason
 
 
+# --- WMS and WFS links -------------------------------------------------
+#
+# Rule (DESIGN.md section 15): ArcGIS REST is the source that gets
+# published. A WMS layer is never published. Some providers' catalogues
+# only hand out WMS or WFS links, so for a provider whose ArcGIS REST
+# services can be looked up from that link, the link is accepted as a
+# pointer and converted. Today that is British Columbia only.
+
+_OGC_PATH_RE = re.compile(r"/(ows|wms|wfs)$", re.IGNORECASE)
+
+# BC's GeoServer (WMS and WFS) and its ArcGIS Server (REST).
+_BC_OGC_HOST = "openmaps.gov.bc.ca"
+_BC_REST_ROOT = "https://maps.gov.bc.ca/arcgis/rest/services/whse"
+
+# A BC Geographic Warehouse object name: <SCHEMA>.<TABLE>.
+_BC_NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_$]*\.[A-Za-z][A-Za-z0-9_$]*$")
+# .../geo/pub/<SCHEMA>.<TABLE>/ows
+_BC_PATH_RE = re.compile(r"/geo/pub/([^/]+)/(?:ows|wms|wfs)$", re.IGNORECASE)
+# Every layer of BC's REST services states its warehouse name this way.
+_BC_DESCRIPTION_RE = re.compile(
+    r"Feature class name is '([^']+)'", re.IGNORECASE,
+)
+
+
+def _query(url: str) -> dict[str, str]:
+    """The link's query parameters, keys lower-cased, first value each."""
+    pairs = parse_qs(urlsplit(url).query, keep_blank_values=False)
+    return {key.lower(): values[0] for key, values in pairs.items()}
+
+
+def ogc_kind(url: str) -> str | None:
+    """"WMS" or "WFS" when ``url`` is such a link, else None.
+
+    A link whose path ends in ``/ows`` without saying which of the two
+    it is counts as "WMS/WFS".
+    """
+    raw = (url or "").strip()
+    try:
+        parts = urlsplit(raw)
+    except ValueError:
+        return None
+    service = _query(raw).get("service", "").upper()
+    if service in ("WMS", "WFS"):
+        return service
+    match = _OGC_PATH_RE.search(parts.path.rstrip("/"))
+    if match is None:
+        return None
+    ending = match.group(1).upper()
+    return ending if ending in ("WMS", "WFS") else "WMS/WFS"
+
+
+def _bc_layer_name(url: str) -> str:
+    """The warehouse name a BC WMS or WFS link points at, or raise."""
+    parts = urlsplit(url)
+    match = _BC_PATH_RE.search(parts.path.rstrip("/"))
+    candidates = [match.group(1)] if match else []
+    query = _query(url)
+    for key in ("layers", "typenames", "typename"):
+        if query.get(key):
+            candidates.append(query[key])
+    for candidate in candidates:
+        name = candidate.split(":", 1)[-1].strip()
+        if _BC_NAME_RE.match(name):
+            return name.upper()
+    raise ExternalError(
+        "this BC link does not name one layer. Use the link from the "
+        "dataset's own BC Data Catalogue page; it contains the layer "
+        "name, for example .../geo/pub/WHSE_WILDLIFE_MANAGEMENT."
+        "WCP_FISH_SENSITIVE_WS_POLY/ows?service=WMS&request=GetCapabilities"
+    )
+
+
+def _resolve_bc(url: str, kind: str, *, timeout: int) -> Resolved:
+    """Find the ArcGIS REST layer for a BC WMS or WFS link.
+
+    The warehouse schema names the REST service, and each layer of that
+    service states its warehouse name in its description. Exactly one
+    layer must match; nothing is guessed.
+    """
+    name = _bc_layer_name(url)
+    schema = name.split(".", 1)[0].lower()
+    service = f"{_BC_REST_ROOT}/bcgw_pub_{schema}/MapServer"
+    not_found = (
+        f"no ArcGIS REST address was found for BC layer {name}. A WMS "
+        f"layer is not published, and WFS links are not supported yet, "
+        f"so this layer cannot be added"
+    )
+    try:
+        data = fetch_json(f"{service}/layers", timeout=timeout)
+    except ExternalError as exc:
+        raise ExternalError(
+            f"could not look up the ArcGIS REST address for BC layer "
+            f"{name} ({exc}); try again later"
+        ) from exc
+    error = data.get("error")
+    if isinstance(error, dict):
+        if error.get("code") == 404:
+            raise ExternalError(not_found)
+        raise ExternalError(
+            f"could not look up the ArcGIS REST address for BC layer "
+            f"{name} ({_service_error(data)}); try again later"
+        )
+
+    matches: list[int] = []
+    layers = data.get("layers")
+    for layer in layers if isinstance(layers, list) else []:
+        if not isinstance(layer, dict):
+            continue
+        found = _BC_DESCRIPTION_RE.search(str(layer.get("description") or ""))
+        layer_id = layer.get("id")
+        if found and found.group(1).strip().upper() == name and isinstance(layer_id, int):
+            matches.append(layer_id)
+    if not matches:
+        raise ExternalError(not_found)
+    if len(matches) > 1:
+        numbers = ", ".join(str(n) for n in sorted(matches))
+        raise ExternalError(
+            f"BC layer {name} appears more than once in {service} "
+            f"(layers {numbers}). Add the one you want by its own "
+            f"address, for example {service}/{min(matches)}"
+        )
+    return Resolved(
+        url=f"{service}/{matches[0]}",
+        note=(
+            f"Added from a BC {kind} link ({name}). ArcGIS REST address "
+            f"found and used."
+        ),
+    )
+
+
+def resolve_ogc_link(url: str, *, timeout: int = DEFAULT_TIMEOUT) -> Resolved | None:
+    """Turn a WMS or WFS link into an ArcGIS REST address.
+
+    Returns None when ``url`` is not a WMS or WFS link, so the caller
+    treats it as a plain service address. Raises :class:`ExternalError`
+    when it is one but no ArcGIS REST address can be found for it.
+    """
+    kind = ogc_kind(url)
+    if kind is None:
+        return None
+    raw = url.strip()
+    parts = urlsplit(raw)
+    if (parts.hostname or "").lower() == _BC_OGC_HOST:
+        return _resolve_bc(raw, kind, timeout=timeout)
+    raise ExternalError(
+        f"this is a {kind} link. Only ArcGIS REST addresses are accepted "
+        f"(ending in FeatureServer, MapServer, ImageServer or "
+        f"VectorTileServer). WMS and WFS links are converted "
+        f"automatically only for {_BC_OGC_HOST}; for another provider, "
+        f"find the layer's ArcGIS REST address"
+    )
+
+
 # --- step 1: add to the review sheet -----------------------------------
 
-def _build_row(info: ServiceInfo, *, dataset_id: str) -> dict[str, Any]:
+def _build_row(
+    info: ServiceInfo, *, dataset_id: str, note: str | None = None,
+) -> dict[str, Any]:
     today = utils.utc_now_iso()
     category = taxonomy.guess_category(info.name)
     return {
@@ -305,6 +478,9 @@ def _build_row(info: ServiceInfo, *, dataset_id: str) -> dict[str, Any]:
         # Starting points taken from the service; the steward edits them.
         "description": info.description,
         "acknowledgements": info.credits,
+        # Says how the address was found when the steward gave a WMS or
+        # WFS link. Kept as internal notes at approve; never published.
+        "notes": note,
     }
 
 
@@ -320,8 +496,13 @@ def add_external(
     Refuses an address that is already in the catalogue (unless that
     dataset is tombstoned) or already waiting in the review sheet.
     Nothing is written to the catalogue here.
+
+    A WMS or WFS link is converted to the layer's ArcGIS REST address
+    first (:func:`resolve_ogc_link`); the row's ``notes`` then says so.
     """
-    info = inspect_service(url, timeout=timeout)
+    resolved = resolve_ogc_link(url, timeout=timeout)
+    note = resolved.note if resolved else None
+    info = inspect_service(resolved.url if resolved else url, timeout=timeout)
 
     for row in inventory_manager.load_inventory(db_path):
         if row.get("source_url") == info.url and row.get("status") != "tombstoned":
@@ -342,12 +523,14 @@ def add_external(
 
     dataset_id = utils.new_dataset_id()
     pending_sheet.append_pending(
-        pending_path, [_build_row(info, dataset_id=dataset_id)],
+        pending_path, [_build_row(info, dataset_id=dataset_id, note=note)],
     )
-    return AddResult(pending_path=pending_path, dataset_id=dataset_id, info=info)
+    return AddResult(
+        pending_path=pending_path, dataset_id=dataset_id, info=info, note=note,
+    )
 
 
-# --- step 2b: a list of addresses in the ingestion folder ---------------
+# --- the list of addresses in the ingestion folder ----------------------
 
 # The steward saves this file in queue/incoming/ and runs `y2y ingest`.
 URL_LIST_FILENAME = "external_layers.txt"
@@ -443,8 +626,9 @@ def validate_declarations(row: dict[str, Any]) -> list[str]:
         try:
             if normalize_url(source_url) != source_url.strip():
                 errors.append(
-                    "source_url was edited; run `y2y add-external` again "
-                    "with the new address instead"
+                    "source_url was edited; delete this row and add the "
+                    "new address to queue/incoming/external_layers.txt "
+                    "instead"
                 )
         except ExternalError as exc:
             errors.append(f"source_url: {exc}")

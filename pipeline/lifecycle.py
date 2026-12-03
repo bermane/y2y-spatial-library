@@ -151,7 +151,8 @@ def _normalize_external_fields(
             raise LifecycleError(
                 f"the new source_url is a {new_type}, the current one is a "
                 f"{old_type}. Deprecate this dataset and add the new "
-                f"service with `y2y add-external <url>` instead."
+                f"service as a new one: put its address in "
+                f"queue/incoming/external_layers.txt and run `y2y ingest`."
             )
     if "category" in out or "subcategory" in out:
         category = out.get("category", target.get("category"))
@@ -241,8 +242,9 @@ def update(
         raise LifecycleError(
             f"agol_format cannot be changed to or from "
             f"'{external.EXTERNAL_FORMAT}'. An external layer has no library "
-            f"file; add one with `y2y add-external <url>`, or ingest the "
-            f"data as a file."
+            f"file; add one by putting its address in "
+            f"queue/incoming/external_layers.txt and running `y2y ingest`, "
+            f"or ingest the data as a file."
         )
     if is_external:
         fields = _normalize_external_fields(fields, target)

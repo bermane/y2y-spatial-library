@@ -70,16 +70,23 @@ version that is installed.
   layer and its request count for the last six months.
 - New catalogue column `agol_removal_review_date`, added to an existing
   catalogue by migration 014.
-- New: external reference layers. `y2y add-external <url>` adds a layer
-  that another organisation hosts (for example a provincial map service)
-  to the review sheet. After `y2y ingest --approve` it has a catalogue row
-  and a Y2Y-owned ArcGIS Online item with our own title, tags, category
-  and terms of use. The data is not downloaded and keeps streaming from
-  the provider, so it uses no ArcGIS Online storage credits. Only public
-  services are supported.
-- Several external layers can be added at once: save their addresses,
-  one per line, in `queue\incoming\external_layers.txt` and run
-  `y2y ingest`.
+- New: external reference layers. A layer that another organisation
+  hosts (for example a provincial map service) can be added without
+  downloading it. Save its service address in
+  `queue\incoming\external_layers.txt`, one address per line, and run
+  `y2y ingest`: each address becomes a row in the review sheet. After
+  `y2y ingest --approve` it has a catalogue row and a Y2Y-owned ArcGIS
+  Online item with our own title, tags, category and terms of use. The
+  data keeps streaming from the provider, so it uses no ArcGIS Online
+  storage credits. Only public services are supported. Every ingestion
+  goes through the ingestion folder; there is no command that takes an
+  address.
+- A WMS or WFS link from the BC Data Catalogue (`openmaps.gov.bc.ca`) can
+  be pasted into `external_layers.txt` as it is. `y2y ingest` finds the
+  same layer's ArcGIS address and uses that; the `notes` column of the
+  review sheet says so. A layer with no ArcGIS address is refused with
+  the reason. A WMS layer is never published, and WFS is not supported
+  yet. WMS and WFS links from other providers are refused.
 - External layers have `agol_format` = `external-layer`, a `source_url`
   and no library file. Every other field works as for a file dataset,
   including the ArcGIS Online metadata, `update_frequency`, `y2y snooze`

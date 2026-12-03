@@ -207,12 +207,15 @@ C:\Y2Y\y2y-spatial-library\.venv\Scripts\Activate.ps1</pre>
 <span class="k">start</span> "$env:Y2Y_ROOT\queue\processing\pending.xlsx"   <span class="c"># edit + set ready=TRUE, close Excel</span>
 <span class="k">y2y ingest --approve</span></pre>
 
-<h3><code>y2y add-external</code></h3>
-<pre>y2y add-external URL</pre>
-<p>Adds a layer that <strong>another organisation hosts</strong> (for example a provincial government map service) as an <em>external reference layer</em>. The data is not downloaded: it stays on the provider's server and keeps streaming from there, so it uses no ArcGIS Online storage credits. What Y2Y gets is its own catalogue row and its own ArcGIS Online item, with our title, tags, category, summary and terms of use, which we cannot set on the provider's item.</p>
-<p><code>URL</code> is the public address of an ArcGIS service. It must start with <code>https://</code> and end in <code>FeatureServer</code>, <code>MapServer</code>, <code>ImageServer</code> or <code>VectorTileServer</code>, optionally followed by a layer number (<code>.../MapServer/8</code>). You find it on the provider's ArcGIS Online item page under "URL". Services that need a login are refused.</p>
-<p>The command reads the service's public description and adds one row to <code>pending.xlsx</code> with <code>agol_format</code> = <code>external-layer</code> and the address in <code>source_url</code>. <code>title</code>, <code>description</code> and <code>acknowledgements</code> are pre-filled from the service where it provides them. Nothing is written to the catalogue yet.</p>
-<p><strong>Several at once, from the ingestion folder.</strong> Instead of typing the command, save a text file named <code>external_layers.txt</code> in <code>queue\incoming\</code> with one service address per line (blank lines and lines starting with <code>#</code> are ignored), then run <code>y2y ingest</code> as usual. Every address becomes a row in <code>pending.xlsx</code>, exactly as <code>y2y add-external</code> would add it. An address that was added is removed from the file; one that could not be added (wrong address, service not answering, already in the catalogue) stays in the file and is listed with the reason. When no address is left the file is deleted.</p>
+<h3>External layers: <code>external_layers.txt</code></h3>
+<pre>queue\incoming\external_layers.txt     (one service address per line)
+y2y ingest</pre>
+<p>There is no command that takes an address. Like every other ingestion, an external layer goes in through the ingestion folder.</p>
+<p>This adds a layer that <strong>another organisation hosts</strong> (for example a provincial government map service) as an <em>external reference layer</em>. The data is not downloaded: it stays on the provider's server and keeps streaming from there, so it uses no ArcGIS Online storage credits. What Y2Y gets is its own catalogue row and its own ArcGIS Online item, with our title, tags, category, summary and terms of use, which we cannot set on the provider's item.</p>
+<p>Save a text file named <code>external_layers.txt</code> in <code>queue\incoming\</code> with one service address per line (blank lines and lines starting with <code>#</code> are ignored), then run <code>y2y ingest</code> as usual. An address that was added is removed from the file; one that could not be added (wrong address, service not answering, already in the catalogue) stays in the file and is listed with the reason. When no address is left the file is deleted.</p>
+<p>An address is the public address of an ArcGIS service. It must start with <code>https://</code> and end in <code>FeatureServer</code>, <code>MapServer</code>, <code>ImageServer</code> or <code>VectorTileServer</code>, optionally followed by a layer number (<code>.../MapServer/8</code>). You find it on the provider's ArcGIS Online item page under "URL". Services that need a login are refused.</p>
+<p><strong>WMS and WFS links from the BC Data Catalogue.</strong> A dataset's page there gives a WMS link (<code>https://openmaps.gov.bc.ca/geo/pub/&lt;LAYER&gt;/ows?service=WMS...</code>), not an ArcGIS address. You can paste that link as it is. <code>y2y ingest</code> looks up the same layer in BC's ArcGIS services and uses that address; the <code>source_url</code> column shows it, and <code>notes</code> is pre-filled with a sentence saying it was found from your link. If no ArcGIS address exists for the layer, the link stays in the file and the reason is printed. A WMS layer itself is never published, and WFS links are not supported yet. WMS and WFS links from other providers are refused: find the layer's ArcGIS address instead.</p>
+<p>For each address, <code>y2y ingest</code> reads the service's public description and adds one row to <code>pending.xlsx</code> with <code>agol_format</code> = <code>external-layer</code> and the address in <code>source_url</code>. <code>title</code>, <code>description</code> and <code>acknowledgements</code> are pre-filled from the service where it provides them. Nothing is written to the catalogue yet.</p>
 <p>Then review and approve as for a file:</p>
 <ul>
   <li>Fill <code>summary</code>, <code>tags</code>, <code>terms_of_use</code> (the provider's licence), <code>category</code>, <code>data_steward</code>, and check the pre-filled fields. <code>update_frequency</code>, <code>temporal_start</code> / <code>temporal_end</code> and <code>notes</code> work exactly as for a file dataset.</li>
@@ -229,7 +232,10 @@ C:\Y2Y\y2y-spatial-library\.venv\Scripts\Activate.ps1</pre>
   <li><code>y2y reconcile</code> checks that the provider's service still answers and lists the ones that do not.</li>
   <li>Deprecating or tombstoning follows the usual rules, and only ever removes Y2Y's item. The provider's service and item are never touched.</li>
 </ul>
-<pre><span class="k">y2y add-external</span> <span class="c">"https://maps.gov.bc.ca/arcgis/rest/services/whse/bcgw_pub_whse_wildlife_inventory/MapServer/8"</span>
+<pre><span class="c"># external_layers.txt holds, for example:</span>
+<span class="c">#   https://maps.gov.bc.ca/arcgis/rest/services/whse/bcgw_pub_whse_wildlife_inventory/MapServer/8</span>
+<span class="k">notepad</span> "$env:Y2Y_ROOT\queue\incoming\external_layers.txt"
+<span class="k">y2y ingest</span>
 <span class="k">start</span> "$env:Y2Y_ROOT\queue\processing\pending.xlsx"   <span class="c"># fill the row, set ready=TRUE, close Excel</span>
 <span class="k">y2y ingest --approve</span></pre>
 
@@ -603,7 +609,7 @@ any-with-item ──deprecate, in use──&gt; unchanged (layer kept, Deprecate
     <tr><td><code>feature-layer</code></td><td>geopackage</td><td>Hosted Feature Layer (default for GPKG).</td></tr>
     <tr><td><code>imagery-layer</code></td><td>geotiff</td><td>Hosted Imagery Layer (default for GeoTIFF; no-source model).</td></tr>
     <tr><td><code>vector-tile-layer</code></td><td>geopackage</td><td>Vector Tile Layer — needs a steward-built VTPK (§13).</td></tr>
-    <tr><td><code>external-layer</code></td><td>none</td><td>A Y2Y-owned item that points at another organisation's service. Set only by <code>y2y add-external</code> (§2); no data is uploaded.</td></tr>
+    <tr><td><code>external-layer</code></td><td>none</td><td>A Y2Y-owned item that points at another organisation's service. Set only for addresses in <code>external_layers.txt</code> (§2); no data is uploaded.</td></tr>
   </tbody>
 </table>
 <p><strong>Choosing for a vector.</strong> Keep <code>feature-layer</code> when staff need to query, filter, edit or download the data. Consider <code>vector-tile-layer</code> for a backdrop or context layer, or a large layer that is mostly just viewed. A large layer that people still need to download can go up as vector tiles, with its description pointing to the source GeoPackage on SharePoint. About 100 MB (<code>source_size_mb</code> in the review sheet) is a good point to start weighing it, not a hard rule: it depends on the layer. Feature storage costs about 2.4 credits per 10 MB per month; tile storage costs about 1.2 credits per GB per month.</p>
