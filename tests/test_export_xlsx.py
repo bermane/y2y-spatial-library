@@ -20,7 +20,7 @@ def test_export_colours_legend_and_authoritative(project_tree, populate_dataset)
     assert n_datasets == 2
 
     wb = load_workbook(out)
-    assert wb.sheetnames == ["inventory", "changelog", "legend"]
+    assert wb.sheetnames == ["inventory", "changelog", "legend", "_exported"]
 
     ws = wb["inventory"]
     headers = [c.value for c in ws[1]]
