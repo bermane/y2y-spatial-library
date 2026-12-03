@@ -305,6 +305,70 @@ For an external layer (`agol_format` = `external-layer`), `category`,
 `source_url` must be the same kind of service as the old one.
 `agol_format` cannot be changed to or from `external-layer`.
 
+### `y2y apply-edits`
+
+```
+y2y apply-edits [--dry-run] [--yes] [--actor TEXT]
+```
+
+Bring edits made in `inventory\inventory.xlsx` into the catalogue, for
+as many datasets as you like in one go. This is `y2y update` for a whole
+sheet: the same fields, the same checks, the same changelog entries, and
+the same push to AGOL.
+
+1. Open `inventory\inventory.xlsx` and edit cells in the **blue** and
+   **orange** columns. Columns with fixed values (`update_frequency`,
+   `status`, `authoritative`, `agol_format`, `classification`) have a
+   dropdown. Fill-down works.
+2. Save and **close Excel**.
+3. Run `y2y apply-edits`. It lists every change (dataset, field, old
+   value, new value) and asks `Apply N change(s) to M dataset(s)?`.
+   Nothing is written until you answer `y`.
+
+| Option      | Description |
+| ----------- | ----------- |
+| `--dry-run` | List the changes and stop. |
+| `--yes`     | Apply without asking. |
+| `--actor`   | Changelog actor. Defaults to `$USER`. |
+
+**What can be edited.** Every blue or orange column that `y2y update`
+accepts. A lighter-shade (optional) cell may be emptied; the others may
+not. `category`, `subcategory` and `source_url` can be changed for
+external layers only (for a file, use `y2y rename`). Changes to grey or
+mauve columns, rows you add, and rows you delete are ignored: datasets
+are added with `y2y ingest` and removed with `y2y tombstone`. Sorting
+and filtering the sheet is fine; rows are matched by `dataset_id`.
+
+**All or nothing.** If any cell holds a value that is not valid, the
+command lists the problems and applies nothing. Fix the cells and run
+it again.
+
+**The catalogue stays the source of truth.** The catalogue is backed up
+to the `backups` folder before the changes go in, and the sheet is
+rewritten from the catalogue afterwards.
+
+- If Excel still has the file open, the command stops and tells you to
+  close it.
+- While the sheet holds edits that have not been applied, no other
+  command overwrites it. It says `inventory.xlsx was not refreshed` and
+  the sheet catches up at the next `y2y apply-edits`. To throw the edits
+  away instead, run `y2y export-xlsx --discard-edits`.
+- If a value changed in the catalogue after the sheet was written (for
+  example through `y2y update`) and you edited the same cell, that edit
+  is listed as a **conflict** and left out. The newer catalogue value
+  is kept; redo the edit in the refreshed sheet if you still want it.
+
+**ArcGIS Online.** Edits to blue columns are pushed to AGOL, as with
+`y2y update`. Edits to orange columns are not. Setting `status` to
+`deprecated` on a published dataset takes its layer off AGOL unless it
+is still in use (see `y2y update`); the command spells this out before
+it asks.
+
+```bash
+y2y apply-edits --dry-run     # what would change
+y2y apply-edits               # list, ask, apply
+```
+
 ### `y2y rename`
 
 ```
@@ -500,16 +564,19 @@ To restore a backup, pause OneDrive, copy the chosen
 ## 5. Export
 
 ```
-y2y export-xlsx [--out FILE]
+y2y export-xlsx [--out FILE] [--discard-edits]
 ```
 
-Render the catalogue as a steward-friendly read-only `inventory.xlsx`.
-Editing the xlsx changes nothing — re-export overwrites it. Most
-mutating commands auto-export, so manual use is rare.
+Render the catalogue as a steward-friendly `inventory.xlsx`. The
+catalogue is the source of truth: edits to the sheet reach it only
+through `y2y apply-edits` (§3). Most mutating commands auto-export, so
+manual use is rare. A sheet holding edits that have not been applied is
+not overwritten.
 
-| Option  | Description |
-| ------- | ----------- |
-| `--out` | Output path. Defaults to `inventory/inventory.xlsx` under `--root`. |
+| Option            | Description |
+| ----------------- | ----------- |
+| `--out`           | Output path. Defaults to `inventory/inventory.xlsx` under `--root`. |
+| `--discard-edits` | Rewrite the sheet even if it has edits that were never applied. Those edits are lost. |
 
 ```bash
 y2y export-xlsx

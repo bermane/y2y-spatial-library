@@ -268,6 +268,34 @@ The library file and the catalogue row are kept either way. Answering no changes
 <span class="k">y2y update</span> ds_01EXT --set source_url=<span class="c">"https://.../MapServer/8"</span>                  <span class="c"># external layers only</span></pre>
 <p>For an external layer (<code>agol_format</code> = <code>external-layer</code>), <code>category</code>, <code>subcategory</code> and <code>source_url</code> can also be set here. Setting a new <code>category</code> clears the old <code>subcategory</code> unless you give one. A new <code>source_url</code> must be the same kind of service as the old one. <code>agol_format</code> cannot be changed to or from <code>external-layer</code>.</p>
 
+<h3><code>y2y apply-edits</code></h3>
+<pre>y2y apply-edits [--dry-run] [--yes] [--actor TEXT]</pre>
+<p>Bring edits made in <code>inventory\inventory.xlsx</code> into the catalogue, for as many datasets as you like in one go. This is <code>y2y update</code> for a whole sheet: the same fields, the same checks, the same changelog entries, and the same push to AGOL.</p>
+<ol>
+  <li>Open <code>inventory\inventory.xlsx</code> and edit cells in the <strong>blue</strong> and <strong>orange</strong> columns. Columns with fixed values (<code>update_frequency</code>, <code>status</code>, <code>authoritative</code>, <code>agol_format</code>, <code>classification</code>) have a dropdown. Fill-down works.</li>
+  <li>Save and <strong>close Excel</strong>.</li>
+  <li>Run <code>y2y apply-edits</code>. It lists every change (dataset, field, old value, new value) and asks <code>Apply N change(s) to M dataset(s)?</code>. Nothing is written until you answer <code>y</code>.</li>
+</ol>
+<table>
+  <thead><tr><th>Option</th><th>Description</th></tr></thead>
+  <tbody>
+    <tr><td><code>--dry-run</code></td><td>List the changes and stop.</td></tr>
+    <tr><td><code>--yes</code></td><td>Apply without asking.</td></tr>
+    <tr><td><code>--actor</code></td><td>Changelog actor. Defaults to <code>$USER</code>.</td></tr>
+  </tbody>
+</table>
+<p><strong>What can be edited.</strong> Every blue or orange column that <code>y2y update</code> accepts. A lighter-shade (optional) cell may be emptied; the others may not. <code>category</code>, <code>subcategory</code> and <code>source_url</code> can be changed for external layers only (for a file, use <code>y2y rename</code>). Changes to grey or mauve columns, rows you add, and rows you delete are ignored: datasets are added with <code>y2y ingest</code> and removed with <code>y2y tombstone</code>. Sorting and filtering the sheet is fine; rows are matched by <code>dataset_id</code>.</p>
+<p><strong>All or nothing.</strong> If any cell holds a value that is not valid, the command lists the problems and applies nothing. Fix the cells and run it again.</p>
+<p><strong>The catalogue stays the source of truth.</strong> The catalogue is backed up to the <code>backups</code> folder before the changes go in, and the sheet is rewritten from the catalogue afterwards.</p>
+<ul>
+  <li>If Excel still has the file open, the command stops and tells you to close it.</li>
+  <li>While the sheet holds edits that have not been applied, no other command overwrites it. It says <code>inventory.xlsx was not refreshed</code> and the sheet catches up at the next <code>y2y apply-edits</code>. To throw the edits away instead, run <code>y2y export-xlsx --discard-edits</code>.</li>
+  <li>If a value changed in the catalogue after the sheet was written (for example through <code>y2y update</code>) and you edited the same cell, that edit is listed as a <strong>conflict</strong> and left out. The newer catalogue value is kept; redo the edit in the refreshed sheet if you still want it.</li>
+</ul>
+<p><strong>ArcGIS Online.</strong> Edits to blue columns are pushed to AGOL, as with <code>y2y update</code>. Edits to orange columns are not. Setting <code>status</code> to <code>deprecated</code> on a published dataset takes its layer off AGOL unless it is still in use (see <code>y2y update</code>); the command spells this out before it asks.</p>
+<pre><span class="k">y2y apply-edits --dry-run</span>     <span class="c"># what would change</span>
+<span class="k">y2y apply-edits</span>               <span class="c"># list, ask, apply</span></pre>
+
 <h3><code>y2y rename</code></h3>
 <pre>y2y rename [--actor TEXT] DATASET_ID NEW_PATH</pre>
 <p>Move a file within <code>library/</code> and update <code>file_path</code> (+ derived <code>category</code>/<code>subcategory</code>). <code>NEW_PATH</code> is library-relative and must pass the naming validator. Handles: file at old path only (moves it); already at new path (records the manual move); at both/neither (errors).</p>
@@ -361,11 +389,14 @@ The library file and the catalogue row are kept either way. Answering no changes
 <p>To restore a backup, pause OneDrive, copy the chosen <code>backups\inventory_&lt;date&gt;.db</code> over <code>inventory\inventory.db</code>, then run <code>y2y export-xlsx</code> and <code>y2y reconcile --deep</code>.</p>
 
 <h2 class="sec" id="s5"><span class="num">5.</span>Export</h2>
-<pre>y2y export-xlsx [--out FILE]</pre>
-<p>Render the catalogue as a read-only <code>inventory.xlsx</code>. Editing it changes nothing. Most mutating commands auto-export, so manual use is rare.</p>
+<pre>y2y export-xlsx [--out FILE] [--discard-edits]</pre>
+<p>Render the catalogue as <code>inventory.xlsx</code>. The catalogue is the source of truth: edits to the sheet reach it only through <code>y2y apply-edits</code> (§3). Most mutating commands auto-export, so manual use is rare. A sheet holding edits that have not been applied is not overwritten.</p>
 <table>
   <thead><tr><th>Option</th><th>Description</th></tr></thead>
-  <tbody><tr><td><code>--out</code></td><td>Output path. Defaults to <code>inventory/inventory.xlsx</code> under <code>--root</code>.</td></tr></tbody>
+  <tbody>
+    <tr><td><code>--out</code></td><td>Output path. Defaults to <code>inventory/inventory.xlsx</code> under <code>--root</code>.</td></tr>
+    <tr><td><code>--discard-edits</code></td><td>Rewrite the sheet even if it has edits that were never applied. Those edits are lost.</td></tr>
+  </tbody>
 </table>
 <pre><span class="k">y2y export-xlsx</span>
 <span class="k">y2y export-xlsx</span> --out /tmp/inventory_snapshot.xlsx</pre>

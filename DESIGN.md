@@ -32,9 +32,10 @@ files in the normal course of work) and must be *detectable* (see §2).
 > `inventory/inventory.xlsx` — a single workbook the steward edited
 > directly. As of migration 001 it is `inventory/inventory.db`, a
 > SQLite database with foreign keys, CHECK constraints, and STRICT
-> mode. The xlsx still exists, but only as a **regenerated read-only
-> view** produced by `y2y export-xlsx`. Editing the xlsx changes
-> nothing in the catalogue. See §12 for the full migration narrative,
+> mode. The xlsx still exists, but only as a **regenerated
+> view** produced by `y2y export-xlsx`. Edits to it reach the
+> catalogue only through `y2y apply-edits`, which runs each one
+> through `y2y update`'s checks (since 0.9.1). See §12 for the full migration narrative,
 > §13 for the PostGIS portability decisions baked into the schema,
 > and §14 for the type-extensibility shape (`library/spatial/` vs
 > future `library/tabular/`).
@@ -958,10 +959,12 @@ SQLite addresses all three:
   ingest's "transformed file moved + datasets row inserted +
   changelog row inserted" trio either all happen or none do.
 - **Steward UX preserved.** The exported `inventory.xlsx` (`y2y
-  export-xlsx`) is a faithful read-only render of the catalogue; the
-  steward keeps their familiar grid view. They just can't edit it
-  back into the system, which is the entire point — edits go through
-  CLI commands that write proper changelog rows.
+  export-xlsx`) is a faithful render of the catalogue; the steward
+  keeps their familiar grid view. Saving the sheet changes nothing by
+  itself, which is the entire point — edits go through CLI commands
+  that write proper changelog rows. Since 0.9.1 one of those commands
+  is `y2y apply-edits`, which reads steward edits out of the sheet
+  (see "The xlsx is a regenerated view" below).
 
 ### What lives in the database
 
@@ -1063,7 +1066,32 @@ Re-export overwrites the file. The exporter refuses to write when
 Excel has the xlsx open (the same `~$inventory.xlsx` lock-file check
 the pre-migration code used). The xlsx is **not** the source of
 truth and should be regarded as a derived artifact like a build
-output: regenerate freely, never edit.
+output.
+
+**Bulk edits through the sheet (0.9.1).** Setting one field on many
+datasets with one `y2y update` each does not scale, so the steward may
+edit the blue and orange columns of `inventory.xlsx` and run
+`y2y apply-edits` (`pipeline/sheet_edits.py`). The design keeps SQLite
+as the source of truth:
+
+- The workbook carries a very-hidden sheet, `_exported`, a copy of the
+  inventory sheet as written. A cell is an edit only if it differs
+  from that copy, so a stale sheet is never mistaken for a set of
+  edits. If the catalogue value has changed since the export and the
+  steward edited the same cell, the edit is reported as a conflict and
+  skipped.
+- The editable set is not listed anywhere: it is every steward-role
+  column of the sheet that `lifecycle.update` accepts. A new column
+  becomes editable by being added to the sheet layout and to
+  `UPDATABLE_FIELDS`. Dropdown values live in
+  `steward_fields.SHEET_CHOICES`.
+- Every edit is first applied to a temporary copy of the catalogue
+  with `lifecycle.update`. Any refusal there stops the whole batch.
+  Then the real catalogue is backed up and the same calls are made on
+  it, one changelog entry per dataset, with the usual AGOL push.
+- An export refuses to overwrite a workbook that holds unapplied
+  edits (`UnappliedEditsError`); `export-xlsx --discard-edits`
+  overrides.
 
 The legacy `inventory/changelog.md` is left on disk as historical
 reference but no longer written to. The pre-migration xlsx is kept
