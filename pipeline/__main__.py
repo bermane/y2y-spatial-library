@@ -205,6 +205,13 @@ def _auto_export_xlsx(ctx: click.Context) -> None:
         if not db_path.exists():
             return
         export_xlsx.export(db_path, default_xlsx)
+    except export_xlsx.UnappliedEditsError:
+        # Never overwrite edits the steward has not applied yet.
+        console.print(
+            "[yellow]inventory.xlsx was not refreshed[/yellow]: it has edits "
+            "that are not in the catalogue yet. Run `y2y apply-edits` to "
+            "bring them in."
+        )
     except Exception:
         # Auto-export is best-effort. Don't surface the failure;
         # the primary command's success message already printed.
@@ -1067,6 +1074,122 @@ def reconcile(
 
 # --- export-xlsx -------------------------------------------------------
 
+@cli.command("apply-edits")
+@click.option(
+    "--dry-run",
+    is_flag=True,
+    help="List the changes and stop. Nothing is changed.",
+)
+@click.option(
+    "--yes", "skip_confirm",
+    is_flag=True,
+    help="Apply without asking for confirmation.",
+)
+@click.option(
+    "--actor",
+    default=None,
+    help="Name to record as the changelog actor. Defaults to $USER.",
+)
+@click.pass_context
+def apply_edits(
+    ctx: click.Context, dry_run: bool, skip_confirm: bool, actor: str | None,
+) -> None:
+    """Bring edits made in inventory.xlsx into the catalogue.
+
+    Edit the blue and orange columns of ``inventory/inventory.xlsx`` for
+    as many datasets as needed, save, close Excel, then run this. It
+    lists every change and asks before applying. Each change goes
+    through the same checks as ``y2y update``; if any value is not
+    valid, nothing is applied. The catalogue is backed up first.
+    """
+    from . import export_xlsx, inventory_manager, migrate, sheet_edits
+
+    db_path, library, xlsx_path = _resolve_paths(ctx.obj["root"])
+    if not db_path.exists():
+        raise click.ClickException(f"catalogue not found at {db_path}.")
+
+    try:
+        plan = sheet_edits.build_plan(db_path, xlsx_path)
+    except (sheet_edits.SheetEditError, inventory_manager.InventoryLockedError) as exc:
+        raise click.ClickException(str(exc))
+
+    for note in plan.ignored:
+        console.print(f"[dim]ignored[/dim]  {note}", markup=True, highlight=False)
+    for note in plan.conflicts:
+        console.print(f"[yellow]conflict[/yellow] {note}", highlight=False)
+    if plan.errors:
+        for note in plan.errors:
+            console.print(f"[red]error[/red]    {note}", highlight=False)
+        raise click.ClickException(
+            f"{len(plan.errors)} problem(s) found, so nothing was changed. "
+            f"Fix the cells in {xlsx_path.name} and run `y2y apply-edits` again."
+        )
+    if not plan.edits:
+        console.print("[green]no edits to apply[/green]; the catalogue is unchanged")
+        if plan.conflicts and not dry_run:
+            # The conflicting cells were reported; show the current values.
+            export_xlsx.export(db_path, xlsx_path, discard_edits=True)
+        return
+
+    for edit in plan.edits:
+        console.print(
+            f"[bold]{edit.title or edit.dataset_id}[/bold] ({edit.dataset_id})",
+            highlight=False,
+        )
+        for change in edit.changes:
+            console.print(
+                f"  {change.field}: {change.old!r} → {change.new!r}",
+                highlight=False,
+            )
+    summary = f"{plan.change_count} change(s) to {len(plan.edits)} dataset(s)"
+    if dry_run:
+        console.print(f"[cyan]dry run[/cyan]: {summary}; nothing was changed")
+        return
+
+    # Deprecating a published dataset can delete its layer: spell it out.
+    removal_rows = {
+        edit.dataset_id: _confirm_agol_removal(
+            db_path, edit.dataset_id, new_status="deprecated", skip_confirm=True,
+        )
+        for edit in plan.edits if edit.retires_agol_layer
+    }
+    if not skip_confirm and not click.confirm(f"Apply {summary}?", default=False):
+        console.print("[yellow]aborted[/yellow]: nothing was changed")
+        raise click.exceptions.Exit(1)
+
+    try:
+        backup_path = migrate.backup_catalogue(db_path, label="before-apply-edits")
+    except Exception as exc:
+        raise click.ClickException(
+            f"the backup could not be made, so nothing was changed: {exc}"
+        )
+    try:
+        applied = sheet_edits.apply_plan(
+            db_path, plan,
+            actor=actor or _default_actor(),
+            library_root=library, auto_push=True,
+        )
+    except sheet_edits.SheetEditError as exc:
+        raise click.ClickException(
+            f"{exc} The catalogue as it was before is saved at {backup_path}."
+        )
+
+    console.print(
+        f"[green]apply-edits complete[/green] — {summary} "
+        f"(backup: {backup_path})"
+    )
+    for edit in applied:
+        if edit.dataset_id in removal_rows:
+            _report_agol_removal(db_path, edit.dataset_id, removal_rows[edit.dataset_id])
+    try:
+        export_xlsx.export(db_path, xlsx_path, discard_edits=True)
+    except Exception as exc:
+        console.print(
+            f"[yellow]inventory.xlsx could not be refreshed[/yellow] ({exc}). "
+            f"Run `y2y export-xlsx --discard-edits`."
+        )
+
+
 @cli.command("export-xlsx")
 @click.option(
     "--out",
@@ -1075,13 +1198,22 @@ def reconcile(
     default=None,
     help="Output xlsx path. Defaults to inventory/inventory.xlsx under --root.",
 )
+@click.option(
+    "--discard-edits",
+    is_flag=True,
+    help="Rewrite the sheet even if it has edits that were never applied "
+         "with `y2y apply-edits`. Those edits are lost.",
+)
 @click.pass_context
-def export_xlsx_cmd(ctx: click.Context, out_path: Path | None) -> None:
-    """Render the SQLite catalogue as a read-only inventory.xlsx.
+def export_xlsx_cmd(
+    ctx: click.Context, out_path: Path | None, discard_edits: bool,
+) -> None:
+    """Render the SQLite catalogue as inventory.xlsx.
 
     The xlsx is a steward-friendly view; it is **not** a source of
-    truth. Editing it changes nothing in the catalogue. Re-export
-    overwrites it.
+    truth. Edits to its blue and orange columns reach the catalogue
+    only through ``y2y apply-edits``. A sheet with edits that have not
+    been applied is left alone unless ``--discard-edits`` is given.
     """
     from . import export_xlsx, inventory_manager
 
@@ -1095,8 +1227,12 @@ def export_xlsx_cmd(ctx: click.Context, out_path: Path | None) -> None:
         )
 
     try:
-        n_rows, n_log = export_xlsx.export(db_path, target)
-    except inventory_manager.InventoryLockedError as exc:
+        n_rows, n_log = export_xlsx.export(
+            db_path, target, discard_edits=discard_edits,
+        )
+    except (
+        inventory_manager.InventoryLockedError, export_xlsx.UnappliedEditsError,
+    ) as exc:
         raise click.ClickException(str(exc))
 
     console.print(

@@ -239,3 +239,18 @@ def format_due_date(value: Any) -> str | None:
     if value is None or value == "":
         return None
     return str(value)[:10]
+
+
+# --- fixed value sets ---------------------------------------------------
+
+# Columns with a fixed set of values, as the steward types them. Drives
+# the dropdowns in inventory.xlsx and the hint shown when
+# `y2y apply-edits` meets a value the catalogue rejects. A new column
+# with a fixed set of values gets its dropdown by being added here.
+SHEET_CHOICES: dict[str, tuple[str, ...]] = {
+    "authoritative": ("yes", "no"),
+    "agol_format": ("feature-layer", "vector-tile-layer", "imagery-layer"),
+    "classification": ("vector", "continuous", "categorical"),
+    "status": ("active", "deprecated"),
+    "update_frequency": UPDATE_FREQUENCIES,
+}
