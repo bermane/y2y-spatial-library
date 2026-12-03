@@ -108,7 +108,7 @@
 <h2 class="sec">Start of session</h2>
 <p>Run once per new PowerShell window, then pause OneDrive sync (system tray → OneDrive → gear → Pause syncing):</p>
 <pre>C:\Y2Y\y2y-spatial-library\.venv\Scripts\Activate.ps1</pre>
-<div class="note"><code>inventory/inventory.db</code> is the source of truth · the xlsx is a read-only view · AGOL is downstream. Run <code>y2y &lt;command&gt; --help</code> for every option. Commands are shown for Windows PowerShell; the data folder is the one <code>Y2Y_ROOT</code> points to. <code>&lt;id&gt;</code> is a dataset's <code>dataset_id</code> (<code>ds_01…</code>): look it up in <code>inventory\inventory.xlsx</code>.</div>
+<div class="note"><code>inventory/inventory.db</code> is the source of truth · the xlsx is a view of it (edits made there reach the catalogue only through <code>y2y apply-edits</code>) · AGOL is downstream. Run <code>y2y &lt;command&gt; --help</code> for every option. Commands are shown for Windows PowerShell; the data folder is the one <code>Y2Y_ROOT</code> points to. <code>&lt;id&gt;</code> is a dataset's <code>dataset_id</code> (<code>ds_01…</code>): look it up in <code>inventory\inventory.xlsx</code>.</div>
 
 <h2 class="sec">Ingest new data &nbsp;·&nbsp; scan → review → approve</h2>
 <pre><span class="k">y2y ingest</span>                                            <span class="c"># scan queue\incoming\ → pending.xlsx</span>

@@ -341,8 +341,9 @@ organization until you remove it in step 6.
 
 5. **Find the dataset's ID, and push by hand when needed.** Every dataset has
    an ID like `ds_01ABC...`. Look it up in the `dataset_id` column of
-   `inventory\inventory.xlsx` in the data folder (a read-only view, rewritten
-   after each command; close it before running `y2y`).
+   `inventory\inventory.xlsx` in the data folder (a view of the catalogue,
+   rewritten after each command; close it before running `y2y`). To change
+   values through this sheet, see §8.
    ```powershell
    start "$env:Y2Y_ROOT\inventory\inventory.xlsx"
    y2y agol-sync push <dataset_id> --dry-run   # preview
@@ -437,6 +438,41 @@ is only changed when a release needs it, after a backup (see below).
   It should match the release the update script reported and the newest entry
   in `CHANGELOG.md`, which also lists what changed in each release.
 
+### One time only: going from 0.9.0 to 0.9.1
+
+The update script that came with 0.9.0 is an older one, so this first update
+takes **two runs** of the same line. From inside `C:\Y2Y\y2y-spatial-library`,
+with OneDrive sync paused, Excel closed and no `y2y` command running:
+
+1. Run the update script:
+   ```powershell
+   > powershell -ExecutionPolicy Bypass -File .\scripts\update_windows.ps1
+   ```
+   This is still the old script. It brings in the new code, which includes the
+   new script, and ends with `Update complete`.
+
+2. Run the same line again. This time it is the new script. It should say the
+   code is at release `v0.9.1`, print version `0.9.1`, and finish with
+   `catalogue updated: applied migration(s) ...` followed by the place where
+   it saved a backup of your catalogue. Your catalogue now has the new
+   columns, and `inventory.xlsx` has been rewritten to show them.
+
+3. Check the version:
+   ```powershell
+   > y2y --version
+   ```
+   It should print `0.9.1`. If any step prints an error instead, stop and send
+   the message to Ethan.
+
+From now on an update is a single run, as described above. After this update:
+
+- Every dataset already in the library has `update_frequency` = `NA`. Fill
+  it in for the datasets that get new versions from their provider (§8).
+- The weekly check is now one command, `y2y reconcile` (§7).
+  `y2y agol-sync reconcile` no longer exists.
+- Layers that another organisation hosts can be added without downloading
+  them (§9).
+
 ---
 
 ## 7. Weekly routine and operating rules (read `DEPLOYMENT.md`)
@@ -475,6 +511,13 @@ about it, so leave it alone until Ethan and you decide whether to adopt or
 replace it. If a catalogue dataset is ever missing from the group, the weekly
 check shares it to the group for you and says so in the report.
 
+The first `y2y reconcile` after the 0.9.1 update is the first time this audit
+runs on your library, so expect a longer "Needs your attention" list that
+once. A layer that came from another organisation and was added to the group
+directly, such as a provincial government layer, is listed there. The fix for
+that kind of layer is to add it as an external layer (§9) and then remove the
+provider's own item from the group.
+
 The report also has **"Updates due"**. Datasets with an
 `update_frequency` are reviewed on fixed dates: 1 January, 1 April, 1 July and
 1 October for `quarterly`, 1 April and 1 October for `biannually`, and 1 April
@@ -495,6 +538,125 @@ The catalogue is a live SQLite database. To keep it safe:
   catalogue is ever damaged, tell Ethan before copying anything back.
 
 Full rationale is in `DEPLOYMENT.md`.
+
+---
+
+## 8. Changing datasets that are already in the library
+
+To change one field on one dataset, use `y2y update`:
+
+```powershell
+y2y update <dataset_id> --set summary="New summary text"
+```
+
+To change **many datasets at once**, edit the catalogue spreadsheet in Excel
+and let `y2y apply-edits` bring your edits into the catalogue. This is also
+how you fill a column that a new release added, such as `update_frequency`
+in 0.9.1.
+
+1. Start the session as usual: activate the environment and pause OneDrive
+   sync.
+
+2. Open the sheet:
+   ```powershell
+   start "$env:Y2Y_ROOT\inventory\inventory.xlsx"
+   ```
+
+3. Edit cells in the **blue** and **orange** columns only. Columns with fixed
+   values (`update_frequency`, `status`, `authoritative`, `agol_format`,
+   `classification`) have a dropdown. Fill-down and copy and paste work, and
+   you can sort and filter the sheet freely. Do not add or delete rows, and
+   leave the **grey** and **mauve** columns alone: the pipeline fills those,
+   and anything typed there is ignored.
+
+4. **Save and close Excel.**
+
+5. Bring the edits in:
+   ```powershell
+   y2y apply-edits
+   ```
+   It lists every change (dataset, field, old value, new value) and asks
+   `Apply N change(s) to M dataset(s)?`. Read the list. Type `y` to apply, or
+   press Enter to cancel. Nothing is written until you answer `y`.
+
+6. Open the sheet again to check. It has been rewritten from the catalogue,
+   so it shows what the catalogue now holds.
+
+To see the list without being asked anything, run `y2y apply-edits --dry-run`.
+
+**Filling `update_frequency` after the 0.9.1 update.** Every dataset that was
+already in the library has `NA`, meaning no updates are expected. For each
+dataset whose provider releases new versions, pick `quarterly`, `biannually`
+or `annually` from the dropdown. Leave the rest as `NA`. You do not fill
+`next_update_due`: the pipeline sets it to the next review date for that
+frequency (§7) when you apply the edits. Set in December 2026, a `quarterly`
+dataset first comes up on 1 January 2027, and a `biannually` or `annually`
+dataset on 1 April 2027. The other new columns, `source_url` and
+`agol_removal_review_date`, are also filled by the pipeline.
+
+Good to know:
+
+- **All or nothing.** If one cell holds a value that is not allowed, the
+  command lists the problems and changes nothing. Fix those cells and run it
+  again.
+- **A backup comes first.** The catalogue is copied to
+  `C:\Y2Y\y2y-spatial-library\backups` before the edits go in.
+- **ArcGIS Online.** An edit to a blue column is published to ArcGIS Online
+  straight away, as with `y2y update`. An edit to an orange column, including
+  `update_frequency`, stays in the catalogue. Setting `status` to
+  `deprecated` takes the layer off ArcGIS Online unless it is still in use;
+  the command spells that out before it asks.
+- **Edits you have not applied yet are kept.** While the sheet holds edits
+  that were never applied, other `y2y` commands do not overwrite it. They say
+  `inventory.xlsx was not refreshed`, and the sheet catches up at your next
+  `y2y apply-edits`. To throw the edits away instead, run
+  `y2y export-xlsx --discard-edits`.
+- **"Written by an older version of y2y".** If `y2y apply-edits` says this
+  about the sheet, run `y2y export-xlsx`, then make your edits in the fresh
+  sheet.
+- **Conflict.** If a value was changed by a command after the sheet was
+  written and you edited the same cell, your edit is listed as a conflict
+  and left out. Redo it in the refreshed sheet if you still want it.
+- **Category and file name.** The folder a file sits in follows its
+  category, so `category` and `subcategory` of a file dataset are changed
+  with `y2y rename`, not in the sheet. Datasets are added with `y2y ingest`
+  and removed with `y2y tombstone`.
+
+---
+
+## 9. Layers hosted by another organisation (external layers)
+
+Some layers are better left where they are, for example a provincial
+government map service that the province keeps current. You can add such a
+layer to the catalogue and the Atlas without downloading it. The data keeps
+streaming from the provider, so it uses no ArcGIS Online storage credits.
+Y2Y gets its own catalogue row and its own ArcGIS Online item, with our
+title, tags, category and terms of use.
+
+```powershell
+y2y add-external "https://.../MapServer/8"
+start "$env:Y2Y_ROOT\queue\processing\pending.xlsx"
+y2y ingest --approve
+```
+
+- The address is the service URL shown under "URL" on the provider's ArcGIS
+  Online item page. It ends in `FeatureServer`, `MapServer`, `ImageServer`
+  or `VectorTileServer`, sometimes followed by a layer number. Only public
+  services work.
+- To add several at once, save the addresses, one per line, in a text file
+  named `external_layers.txt` in `queue\incoming\` and run `y2y ingest`.
+- In the review sheet, fill the row as for a file and put the provider's
+  licence in `terms_of_use`. Leave `agol_format` (`external-layer`),
+  `source_url` and `target_filename` as they are. Set `ready` to TRUE, save
+  and close Excel, then approve.
+- If the provider's own item is in the Atlas group, remove it from the group
+  by hand afterwards so staff see one copy. The weekly report points it out.
+- From then on it behaves like any other dataset, including
+  `update_frequency`. When it is due for an update, look at the provider's
+  layer, then run `y2y refresh <dataset_id>`. The weekly check also tells
+  you if the provider's service stops answering.
+
+Full detail is in `COMMAND_REFERENCE.html` under `y2y add-external`.
 
 ---
 
