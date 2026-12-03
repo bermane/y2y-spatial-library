@@ -194,7 +194,7 @@ Reconcile mutates the inventory in two narrow cases (DESIGN.md §2):
 
 - **Drift on canonical files** auto-applies via `lifecycle.refresh` —
   inventory's intrinsic snapshot updates to match the file. Logged to
-  the changelog as a `refresh` entry. Pass `--no-apply-drift` to
+  the changelog as a `refresh` entry. Pass `--dry-run` to
   disable for a strict report-only run.
 - **Renames** apply only with `--fix-renames`, which prompts
   `apply this rename? [y/N]` for each detected pair and applies
@@ -237,7 +237,6 @@ y2y agol-sync status [--deep]            # sync_status distribution (+ AGOL time
 y2y agol-sync push <id> [--dry-run]      # publish/update one row
 y2y agol-sync push --all-dirty           # push every pending_push row
 y2y agol-sync push --all-unpublished     # initial bulk publish of the backlog
-y2y agol-sync reconcile [--dry-run]      # weekly bidirectional sync + report
 y2y agol-sync pull <id> [--accept|--reject]   # resolve AGOL-side drift
 y2y agol-sync unpublish <id>             # take an active dataset off AGOL, keep catalogue row
 y2y agol-sync adopt <id>                 # bring a manually-published item under management
@@ -276,7 +275,8 @@ than the source GPKG.
 
 ### Weekly reconcile schedule
 
-`y2y agol-sync reconcile` is meant to run weekly. Sample launchd
+`y2y reconcile` is the whole weekly check (files, AGOL sync, Atlas
+group audit, updates due, one report) and is meant to run weekly. Sample launchd
 (macOS) and cron (Linux) configs are in DESIGN.md §15 — not
 auto-installed. There is no Windows sample yet; the steward runs it by
 hand, with OneDrive sync paused.

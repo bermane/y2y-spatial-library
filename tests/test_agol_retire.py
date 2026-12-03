@@ -2,7 +2,7 @@
 
 A row is "due for removal" when its status is ``deprecated`` or
 ``tombstoned`` and it still carries an ``agol_item_id``. The auto-sync
-hook removes it right away; ``agol-sync reconcile`` is the safety net.
+hook removes it right away; ``y2y reconcile`` is the safety net.
 The library file (for deprecated rows) and the catalogue row are kept.
 
 All AGOL access is mocked. Nothing here contacts ArcGIS Online.

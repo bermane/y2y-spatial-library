@@ -132,9 +132,11 @@
 <span class="k">y2y update</span> &lt;id&gt; --set status=deprecated                <span class="c"># retire: off AGOL unless in use, file + row kept</span>
 <span class="k">y2y tombstone</span> &lt;id&gt; --reason <span class="c">"…"</span>                       <span class="c"># soft-delete + erase file, off AGOL</span></pre>
 
-<h2 class="sec">Check integrity</h2>
-<pre><span class="k">y2y reconcile</span>                <span class="c"># fast: catalogue ↔ filesystem, and lists datasets due for an update</span>
-<span class="k">y2y reconcile --deep</span>         <span class="c"># recompute checksums</span>
+<h2 class="sec">Weekly check</h2>
+<pre><span class="k">y2y reconcile</span>                <span class="c"># everything: files, AGOL sync, Atlas group audit, updates due. One report.</span>
+<span class="k">y2y reconcile --deep</span>         <span class="c"># same, and recompute checksums</span>
+<span class="k">y2y reconcile --dry-run</span>      <span class="c"># change nothing; the report shows what a normal run would do</span>
+<span class="k">y2y reconcile --local</span>        <span class="c"># skip the AGOL steps (only when AGOL is down)</span>
 <span class="k">y2y export-xlsx</span>              <span class="c"># re-render inventory.xlsx (usually automatic)</span>
 <span class="k">y2y migrate --status</span>         <span class="c"># is the catalogue up to date? (updates are automatic)</span></pre>
 
@@ -143,8 +145,7 @@
 <span class="k">y2y agol-sync push</span> &lt;id&gt; [--dry-run]          <span class="c"># publish/update one row</span>
 <span class="k">y2y agol-sync push --all-unpublished</span>         <span class="c"># initial bulk publish of the backlog</span>
 <span class="k">y2y agol-sync push --all-dirty</span>               <span class="c"># push every pending_push row</span>
-<span class="k">y2y agol-sync restyle</span> &lt;id&gt;                   <span class="c"># reset one layer to the default style (backs up the old one)</span>
-<span class="k">y2y agol-sync reconcile</span>                      <span class="c"># weekly: push pending, flag drift, remove retired, audit the Atlas group</span></pre>
+<span class="k">y2y agol-sync restyle</span> &lt;id&gt;                   <span class="c"># reset one layer to the default style (backs up the old one)</span></pre>
 
 <h2 class="sec">Resolve AGOL drift</h2>
 <pre><span class="k">y2y agol-sync pull</span> &lt;id&gt;             <span class="c"># show diff, mark conflict</span>
@@ -164,7 +165,8 @@
     <tr><th>agol_format</th><td><code>feature-layer</code> (vector) · <code>imagery-layer</code> (raster) · <code>vector-tile-layer</code> (vector + VTPK) · <code>external-layer</code> (another organisation's service, set by <code>y2y add-external</code>)</td></tr>
     <tr><th>Which one</th><td><code>feature-layer</code> if staff query, filter, edit or download it. Consider <code>vector-tile-layer</code> for backdrops, or large layers (around 100 MB and up, see <code>source_size_mb</code>; a guide, not a rule) that are mostly viewed. Tiles cost far fewer credits to store.</td></tr>
     <tr><th>Auto-sync</th><td>Edits &amp; approvals publish to AGOL straight away when logged in. Tombstoning deletes the layer from AGOL (asks first). Deprecating deletes it only if nothing uses it; otherwise it stays, marked Deprecated, until the 1 April / 1 October review (delete with <code>agol-sync unpublish</code>, or <code>y2y snooze</code>).</td></tr>
-    <tr><th>Weekly</th><td><code>y2y reconcile</code>, then <code>y2y agol-sync reconcile</code>. Keep a copy of <code>inventory\inventory.db</code> outside OneDrive.</td></tr>
+    <tr><th>Weekly</th><td><code>y2y reconcile</code>. Read "Needs your attention" at the top of the report. If AGOL is not connected it stops and changes nothing: fix the login and run it again. Each run saves a copy of <code>inventory.db</code> to <code>C:\Y2Y\y2y-spatial-library\backups</code> (newest 8 kept).</td></tr>
+    <tr><th>Atlas group</th><td>Every layer in the group must come from the catalogue. Web maps are the only exception. A layer added by hand is listed in every weekly report until it is ingested through <code>y2y</code> or removed from the group.</td></tr>
     <tr><th>Update reviews</th><td>1 Jan, 1 Apr, 1 Jul, 1 Oct (quarterly) · 1 Apr, 1 Oct (biannually) · 1 Apr (annually). For each dataset under "Updates due" in the reconcile report: <code>y2y snooze &lt;id&gt;</code>, or bring in the update (correction: edit the file + <code>y2y refresh &lt;id&gt;</code>; new edition: ingest it, then deprecate the old one).</td></tr>
     <tr><th>VTL</th><td>Set <code>agol_format=vector-tile-layer</code> → build <code>.vtpk</code> in Pro → drop in <code>queue/incoming/</code> → <code>y2y ingest</code> → push.</td></tr>
   </tbody>

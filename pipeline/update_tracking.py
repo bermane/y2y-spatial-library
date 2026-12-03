@@ -185,11 +185,14 @@ def _item_line(item: UpdateItem) -> str:
 
 
 def render_markdown(result: UpdateCheck) -> list[str]:
-    """Render the check as markdown lines for a reconcile report."""
-    lines: list[str] = ["## Updates due (reminder; not a library problem)", ""]
-    if not result.due:
-        lines.append("_(none)_")
-    else:
+    """Render the check as markdown lines for a reconcile report.
+
+    Only what there is to report: a section with nothing in it is left
+    out, so no lines at all when nothing is due or coming up.
+    """
+    lines: list[str] = []
+    if result.due:
+        lines.extend(["## Updates due (reminder; not a library problem)", ""])
         lines.extend(_item_line(i) for i in result.due)
         lines.extend([
             "",
@@ -206,12 +209,10 @@ def render_markdown(result: UpdateCheck) -> list[str]:
             ("- No more updates expected: "
              "`y2y update <dataset_id> --set update_frequency=NA`."),
         ])
-    lines.append("")
-    lines.append(f"## Updates due in the next {UPCOMING_DAYS} days (informational)")
-    lines.append("")
-    if not result.upcoming:
-        lines.append("_(none)_")
-    else:
+        lines.append("")
+    if result.upcoming:
+        lines.append(f"## Updates due in the next {UPCOMING_DAYS} days (informational)")
+        lines.append("")
         lines.extend(_item_line(i) for i in result.upcoming)
-    lines.append("")
+        lines.append("")
     return lines

@@ -687,11 +687,9 @@ def test_external_service_check_reports_dead_services(
     assert agol_sync._check_external_services(rows) == ()
 
 
-def test_reconcile_report_lists_dead_services(tmp_path) -> None:
-    report_path = tmp_path / "report.md"
-    agol_sync._write_agol_reconcile_report(
-        report_path=report_path, timestamp_iso="2026-12-01T00:00:00Z",
-        outcomes=[], buckets={}, dry_run=True,
+def test_reconcile_report_lists_dead_services() -> None:
+    lines = agol_sync._render_agol_reconcile(
+        outcomes=[], buckets={},
         external_unreachable=(
             agol_sync.ExternalUnreachable(
                 "ds_x", "Grizzly Bear Population Units", BC_URL,
@@ -699,7 +697,7 @@ def test_reconcile_report_lists_dead_services(tmp_path) -> None:
             ),
         ),
     )
-    text = report_path.read_text(encoding="utf-8")
+    text = "\n".join(lines)
     assert "## External services not responding" in text
     assert BC_URL in text and "HTTP 404" in text
 
