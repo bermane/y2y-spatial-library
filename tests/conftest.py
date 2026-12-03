@@ -218,6 +218,17 @@ def _backups_go_to_a_temp_folder(tmp_path_factory, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _agol_config_ignores_the_home_folder(tmp_path_factory, monkeypatch):
+    """Never read or write this machine's own ``~/.y2y`` AGOL settings."""
+    from pipeline import agol_config
+
+    home = tmp_path_factory.mktemp("y2y_home")
+    monkeypatch.setattr(agol_config, "CACHE_DIR", home)
+    monkeypatch.setattr(agol_config, "GROUP_CACHE_PATH", home / "agol_group_cache.json")
+    monkeypatch.setattr(agol_config, "CONFIG_YAML_PATH", home / "agol_config.yaml")
+
+
+@pytest.fixture(autouse=True)
 def _no_default_style_on_push(request, monkeypatch):
     """Keep push tests about push.
 
