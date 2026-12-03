@@ -111,7 +111,7 @@ FIELD_NOTES: dict[str, str] = {
         "far more ArcGIS Online credits than tile storage."
     ),
     "external layers": (
-        "A row added with y2y add-external has agol_format external-layer "
+        "A row added from external_layers.txt has agol_format external-layer "
         "and a source_url. The data stays on the provider's server, so "
         "target_filename, the source_* file columns and the library "
         "columns stay empty. Do not change agol_format or source_url on "
