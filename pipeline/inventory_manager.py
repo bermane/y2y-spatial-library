@@ -382,7 +382,7 @@ def _maybe_mark_dirty(
         path=str(row.get("file_path") or "—"),
         detail=(
             f"sync_status auto-marked pending_push after {trigger}; "
-            f"next auto-push or `y2y agol-sync reconcile` will republish."
+            f"next auto-push or `y2y reconcile` will republish."
         ),
         field_changed="sync_status",
         old_value=prior,

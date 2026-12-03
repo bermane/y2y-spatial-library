@@ -269,12 +269,14 @@ def test_reconcile_writes_markdown_report(project_tree, valid_gpkg_factory) -> N
     assert result.report_path.exists()
     text = result.report_path.read_text()
     assert "# Reconcile report" in text
-    assert "## Summary" in text
-    assert "## Orphans" in text
-    assert "## Ghosts" in text
-    assert "## Drift" in text
-    assert "## Schema violations" in text
-    assert "## Renames" in text
+    assert "## Files and catalogue: summary" in text
+    # A clean library: the summary is there, and the sections that
+    # would only say "none" are left out.
+    assert "- Orphans: 0" in text
+    for heading in ("## Orphans", "## Ghosts", "## Drift",
+                    "## Schema violations", "## Renames"):
+        assert heading not in text
+    assert "_(none)_" not in text
     # Filename includes mode and a colon-free timestamp
     assert "_deep" in result.report_path.name
     assert ":" not in result.report_path.name

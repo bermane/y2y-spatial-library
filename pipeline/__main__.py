@@ -450,7 +450,7 @@ def _confirm_agol_removal(
     if not _agol_auto_push_enabled():
         console.print(
             "  Auto-push is off on this machine, so nothing on ArcGIS "
-            "Online changes now. The next `y2y agol-sync reconcile` "
+            "Online changes now. The next `y2y reconcile` "
             + (
                 "checks whether the layer is still in use, then deletes "
                 "it or keeps it marked Deprecated."
@@ -525,7 +525,7 @@ def _report_agol_removal(
         console.print(
             "  [yellow]could not remove the layer from ArcGIS Online "
             "right now[/yellow]; it is still live. The next "
-            "`y2y agol-sync reconcile` will retry. See the changelog "
+            "`y2y reconcile` will retry. See the changelog "
             "for the reason."
         )
 
@@ -710,7 +710,7 @@ def snooze(
     changes on ArcGIS Online.
 
     Also use it for a deprecated dataset whose layer was kept on ArcGIS
-    Online and is listed by `y2y agol-sync reconcile` under "delete or
+    Online and is listed by `y2y reconcile` under "delete or
     snooze": it keeps the layer until the next removal review
     (1 April or 1 October). `--until` does not apply there.
     """
@@ -797,6 +797,64 @@ def tombstone(
     _auto_export_xlsx(ctx)
 
 
+def _print_agol_step(step) -> None:
+    """Console summary of the ArcGIS Online part of ``y2y reconcile``."""
+    if not step.ran:
+        colour = "yellow" if step.problem else "dim"
+        console.print(
+            f"  [{colour}]ArcGIS Online steps skipped:[/{colour}] "
+            f"{step.skipped_reason}"
+        )
+        return
+    report = step.report
+    console.print(
+        f"  ArcGIS Online: [bold]{len(report.outcomes)}[/bold] rows checked"
+    )
+    for bucket in (
+        "removed_retired", "kept_deprecated", "removal_review_due",
+        "pushed", "pulled_flag", "error_retry_ok",
+        "would_remove", "would_push",
+        "clean_confirmed", "kept_waiting", "remove_failed", "push_failed",
+        "error_retry_failed", "skipped",
+    ):
+        n = report.counts_by_bucket.get(bucket, 0)
+        if n:
+            colour = "red" if "failed" in bucket else (
+                "yellow" if bucket in ("pulled_flag", "removal_review_due")
+                else "cyan"
+            )
+            console.print(f"    [{colour}]{n:3d}[/{colour}]  {bucket}")
+    if report.external_unreachable:
+        console.print(
+            f"    [yellow]{len(report.external_unreachable):3d}[/yellow]  "
+            f"external services not responding"
+        )
+    audit = report.group_audit
+    if audit is None:
+        return
+    if audit.error:
+        console.print(
+            f"  [yellow]group audit did not run:[/yellow] {audit.error}"
+        )
+        return
+    colour = "yellow" if audit.findings_count else "green"
+    console.print(
+        f"  group audit ({audit.group_name}): "
+        f"[{colour}]{audit.findings_count}[/{colour}] to review — "
+        f"{len(audit.untracked_y2y) + len(audit.untracked_outside)} "
+        f"layers not in the catalogue, "
+        f"{len(audit.pipeline_orphans) + len(audit.should_be_gone)} "
+        f"leftover layers, "
+        f"{len(audit.not_in_group)} datasets not in the group, "
+        f"{len(audit.missing_on_agol)} missing on AGOL"
+    )
+    if audit.shared_to_group:
+        console.print(
+            f"  [cyan]shared to the group by this run: "
+            f"{len(audit.shared_to_group)}[/cyan]"
+        )
+
+
 # --- reconcile ---------------------------------------------------------
 
 @cli.command()
@@ -805,6 +863,25 @@ def tombstone(
     "--fix-renames",
     is_flag=True,
     help="After reconcile, prompt to confirm and apply each detected rename. Implies --deep.",
+)
+@click.option(
+    "--dry-run",
+    is_flag=True,
+    help="Change nothing in the catalogue or on ArcGIS Online. The report "
+         "shows what a normal run would do.",
+)
+@click.option(
+    "--local",
+    is_flag=True,
+    help="Skip the ArcGIS Online steps (sync and group audit).",
+)
+@click.option(
+    "--agol",
+    "force_agol",
+    is_flag=True,
+    help="Run the ArcGIS Online steps even though auto-push is off on this "
+         "machine (Y2Y_AGOL_AUTO_PUSH=false). Not needed on the steward's "
+         "machine.",
 )
 @click.option(
     "--actor",
@@ -816,27 +893,83 @@ def reconcile(
     ctx: click.Context,
     deep: bool,
     fix_renames: bool,
+    dry_run: bool,
+    local: bool,
+    force_agol: bool,
     actor: str | None,
 ) -> None:
-    """Reconcile library/ against inventory.db and write a timestamped report."""
-    from . import lifecycle, update_tracking
-    from . import reconcile as reconcile_mod
+    """The weekly check: files, ArcGIS Online, the Atlas group, updates due.
+
+    Runs every check in order and writes ONE report to
+    ``reports/reconcile_<YYYY-MM-DD>.md`` (for example
+    reconcile_2026-12-01.md). The report opens with
+    a "Needs your attention" list.
+
+    \b
+    1. Saves a dated copy of inventory.db to the software folder's
+       backups/ folder (the newest 8 are kept).
+    2. Compares the library files with the catalogue. Refreshes the
+       snapshot of a file that changed but still passes the checks.
+    3. Syncs with ArcGIS Online: pushes pending changes, retries
+       errors, removes retired layers, and flags layers edited on
+       ArcGIS Online.
+    4. Audits the Y2Y Conservation Atlas group: every layer in it
+       must come from the catalogue (web maps excepted). A catalogue
+       dataset missing from the group is shared to it.
+    5. Lists the datasets due for an update check.
+
+    The ArcGIS Online connection is checked first. If it is not
+    working, the command stops before changing anything: fix the
+    connection (`y2y agol-sync login`) and run it again. To run the
+    other checks without ArcGIS Online on purpose, pass --local.
+    """
+    from . import lifecycle, update_tracking, weekly_reconcile
 
     root: Path = ctx.obj["root"]
     db_path, library, _ = _resolve_paths(root)
     reports = root / "reports"
 
+    if local and force_agol:
+        raise click.UsageError("Pass only one of --local / --agol.")
+    if fix_renames and dry_run:
+        raise click.UsageError(
+            "--fix-renames applies changes; it cannot be combined with --dry-run."
+        )
     if fix_renames:
         deep = True  # rename detection requires deep mode
 
+    if local:
+        run_agol, skip_reason = False, "--local was given"
+    elif force_agol or _agol_auto_push_enabled():
+        run_agol, skip_reason = True, ""
+    else:
+        run_agol, skip_reason = False, (
+            "auto-push is off on this machine (Y2Y_AGOL_AUTO_PUSH=false); "
+            "pass --agol to include them"
+        )
+
     actor_name = actor or _default_actor()
-    result = reconcile_mod.reconcile(
-        library, db_path, reports,
-        actor=actor_name, deep=deep,
-    )
+    try:
+        weekly = weekly_reconcile.run(
+            library, db_path, reports,
+            actor=actor_name, deep=deep, dry_run=dry_run,
+            agol=run_agol, agol_skip_reason=skip_reason,
+        )
+    except weekly_reconcile.AgolUnavailableError as exc:
+        raise click.ClickException(
+            f"Could not connect to ArcGIS Online, so the weekly check did "
+            f"not run and nothing was changed.\n  Reason: {exc}\n"
+            f"  Fix the connection (check the internet, then "
+            f"`y2y agol-sync login`) and run `y2y reconcile` again.\n"
+            f"  To run only the checks that do not need ArcGIS Online, "
+            f"use `y2y reconcile --local`."
+        )
+    result = weekly.files
 
     mode = "deep" if deep else "fast"
-    headline = "green" if result.total_findings == 0 else "yellow"
+    if dry_run:
+        mode += ", dry run: nothing changed"
+    headline = "green" if not weekly.attention else "yellow"
     console.print(
         f"[{headline}]reconcile complete[/{headline}] (mode: {mode}) — "
         f"library files: [bold]{result.library_files}[/bold], "
@@ -861,6 +994,7 @@ def reconcile(
             f"  [dim]auto-resolved drift: {len(result.auto_resolved)} "
             f"(snapshot refreshed; see changelog)[/dim]"
         )
+    _print_agol_step(weekly.agol)
     if result.updates.due:
         console.print(
             f"  [yellow]updates due: {len(result.updates.due)}[/yellow] "
@@ -871,12 +1005,23 @@ def reconcile(
             f"  [dim]updates due in the next {update_tracking.UPCOMING_DAYS} "
             f"days: {len(result.updates.upcoming)}[/dim]"
         )
-    console.print(f"  report: [cyan]{result.report_path}[/cyan]")
+    if weekly.backup.path is not None:
+        console.print(f"  [dim]catalogue backup: {weekly.backup.path}[/dim]")
+    elif weekly.backup.failed:
+        console.print(
+            f"  [yellow]catalogue backup failed:[/yellow] {weekly.backup.note}"
+        )
+    if weekly.attention:
+        console.print(
+            f"  [yellow]needs your attention: {len(weekly.attention)}[/yellow] "
+            f"(listed at the top of the report)"
+        )
+    console.print(f"  report: [cyan]{weekly.report_path}[/cyan]")
 
-    # Reconcile mutates the catalogue when it auto-resolves drift
-    # via lifecycle.refresh. Auto-export so the rendered xlsx
-    # picks up the refreshed snapshots.
-    if result.auto_resolved:
+    # Reconcile mutates the catalogue when it auto-resolves drift via
+    # lifecycle.refresh, and when the ArcGIS Online step runs.
+    # Auto-export so the rendered xlsx picks up the changes.
+    if not dry_run and (result.auto_resolved or weekly.agol.ran):
         _auto_export_xlsx(ctx)
 
     if not fix_renames:
@@ -1133,7 +1278,7 @@ def agol_sync_status(ctx: click.Context, deep: bool) -> None:
         console.print()
         console.print(
             f"[yellow]{len(due)} deprecated / tombstoned dataset(s) still "
-            f"on AGOL[/yellow]; the next `y2y agol-sync reconcile` "
+            f"on AGOL[/yellow]; the next `y2y reconcile` "
             f"deals with them:"
         )
         for r in due:
@@ -1238,7 +1383,6 @@ def _format_agol_timestamp(ms: int | None) -> str | None:
 # --- agol-sync push ----------------------------------------------------
 
 _VALID_TARGETS = ("feature-layer", "vector-tile-layer", "imagery-layer")
-_VALID_SHARING = ("private", "org", "public")
 
 
 @agol_sync_group.command("push")
@@ -1266,16 +1410,6 @@ _VALID_SHARING = ("private", "org", "public")
     ),
 )
 @click.option(
-    "--sharing",
-    type=click.Choice(_VALID_SHARING),
-    default=None,
-    help=(
-        "Override the default sharing (org + Conservation Atlas group). "
-        "private = owner only; org = org-visible, no group; public = "
-        "world-visible, no group."
-    ),
-)
-@click.option(
     "--dry-run",
     is_flag=True,
     help="Show what would be pushed without contacting AGOL.",
@@ -1292,7 +1426,6 @@ def agol_sync_push(
     all_dirty: bool,
     all_unpublished: bool,
     target: str | None,
-    sharing: str | None,
     dry_run: bool,
     actor: str | None,
 ) -> None:
@@ -1309,9 +1442,9 @@ def agol_sync_push(
       y2y agol-sync push --all-unpublished --dry-run
 
     The publish target for each row comes from the catalogue's
-    `agol_format` column unless overridden via --target. Sharing
-    defaults to org + Y2Y Conservation Atlas group; --sharing
-    overrides per invocation.
+    `agol_format` column unless overridden via --target. Every
+    dataset is shared to the organisation and the Y2Y Conservation
+    Atlas group.
     """
     from . import agol_config, agol_sync
 
@@ -1355,7 +1488,7 @@ def agol_sync_push(
         results = batch_fn(
             db_path, gis, cfg,
             library_root=library, actor=actor_name,
-            sharing_override=sharing, dry_run=dry_run,
+            dry_run=dry_run,
         )
         _print_push_results(results, dry_run=dry_run)
         # Auto-export if any row actually mutated the catalogue.
@@ -1368,7 +1501,7 @@ def agol_sync_push(
         result = agol_sync.push(
             db_path, dataset_id, gis, cfg,
             library_root=library, actor=actor_name,
-            target_override=target, sharing_override=sharing,
+            target_override=target,
             dry_run=dry_run, cache_dir=cache_dir,
         )
     except agol_sync.AgolToolingError as exc:
@@ -1472,112 +1605,6 @@ def agol_sync_adopt(
     )
     console.print(f"  {result.note}")
     _auto_export_xlsx(ctx)
-
-
-@agol_sync_group.command("reconcile")
-@click.option(
-    "--dry-run", is_flag=True,
-    help="Compute outcomes + write report without mutating the catalogue "
-         "or attempting AGOL pushes.",
-)
-@click.option(
-    "--actor", default=None,
-    help="Name to record as the changelog actor. Defaults to $USER "
-         "(use 'reconcile-cron' from scheduled runs).",
-)
-@click.pass_context
-def agol_sync_reconcile(
-    ctx: click.Context, dry_run: bool, actor: str | None,
-) -> None:
-    """Bidirectional catalogue ↔ AGOL reconcile.
-
-    For every active row this command:
-
-    * Pushes ``pending_push`` rows (failures mark ``error``).
-    * Checks ``clean`` rows for AGOL-side drift via the item's
-      ``modified`` timestamp; flags drifted rows ``pending_pull``
-      for Phase-D resolution.
-    * Retries ``error`` rows once.
-    * Skips ``unpublished`` / ``pending_pull`` / ``conflict``.
-
-    Before that it deals with retired datasets still on AGOL: a
-    tombstoned dataset's layer is deleted; a deprecated dataset's layer
-    is deleted if nothing uses it, otherwise kept and marked Deprecated
-    until the next removal review (1 April or 1 October). From that
-    date the report lists the layer under "delete or snooze".
-
-    It then audits the Conservation Atlas group (read-only): layers in
-    the group that the catalogue does not track, and catalogue
-    datasets on AGOL that are not shared to the group.
-
-    Writes a markdown report to ``reports/agol_reconcile_<ts>.md``.
-    Intended for a weekly cron / launchd schedule (see DESIGN.md
-    §15 for sample configs).
-    """
-    from . import agol_config, agol_sync
-
-    db_path, library, _ = _resolve_paths(ctx.obj["root"])
-    reports_dir = ctx.obj["root"] / "reports"
-
-    cfg = agol_config.load_config()
-    try:
-        gis = agol_sync.get_gis(cfg)
-    except agol_sync.AgolError as exc:
-        raise click.ClickException(str(exc))
-
-    report = agol_sync.reconcile_bidirectional(
-        db_path, gis, cfg,
-        library_root=library,
-        actor=actor or _default_actor(),
-        reports_dir=reports_dir,
-        dry_run=dry_run,
-    )
-
-    mode = "dry-run" if dry_run else "applied"
-    console.print(
-        f"[green]agol-sync reconcile complete ({mode})[/green] — "
-        f"[bold]{len(report.outcomes)}[/bold] rows processed"
-    )
-    for bucket in (
-        "removed_retired", "kept_deprecated", "removal_review_due",
-        "pushed", "pulled_flag", "error_retry_ok",
-        "would_remove", "would_push",
-        "clean_confirmed", "kept_waiting", "remove_failed", "push_failed",
-        "error_retry_failed", "skipped",
-    ):
-        n = report.counts_by_bucket.get(bucket, 0)
-        if n:
-            colour = "red" if "failed" in bucket else (
-                "yellow" if bucket in ("pulled_flag", "removal_review_due")
-                else "cyan"
-            )
-            console.print(f"  [{colour}]{n:3d}[/{colour}]  {bucket}")
-    audit = report.group_audit
-    if audit is not None:
-        if audit.error:
-            console.print(
-                f"  [yellow]group audit did not run:[/yellow] {audit.error}"
-            )
-        else:
-            colour = "yellow" if audit.findings_count else "green"
-            console.print(
-                f"  group audit ({audit.group_name}): "
-                f"[{colour}]{audit.findings_count}[/{colour}] to review — "
-                f"{len(audit.untracked_y2y) + len(audit.untracked_outside)} "
-                f"untracked layers, "
-                f"{len(audit.pipeline_orphans) + len(audit.should_be_gone)} "
-                f"leftover layers, "
-                f"{len(audit.not_in_group)} datasets not in the group, "
-                f"{len(audit.missing_on_agol)} missing on AGOL"
-            )
-    if report.external_unreachable:
-        console.print(
-            f"  [yellow]{len(report.external_unreachable):3d}[/yellow]  "
-            f"external services not responding"
-        )
-    console.print(f"  report: [cyan]{report.report_path}[/cyan]")
-    if not dry_run:
-        _auto_export_xlsx(ctx)
 
 
 @agol_sync_group.command("pull")

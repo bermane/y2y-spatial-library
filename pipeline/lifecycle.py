@@ -457,7 +457,7 @@ def tombstone(
     If the row is still linked to an AGOL item and ``auto_push`` is
     true, a best-effort removal of that item is attempted via
     :func:`agol_sync.try_auto_remove`. Failures are swallowed; the
-    next ``y2y agol-sync reconcile`` retries.
+    next ``y2y reconcile`` retries.
 
     If the file is already absent (manual deletion), the operation
     proceeds and notes that fact in the changelog.

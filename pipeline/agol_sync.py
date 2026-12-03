@@ -688,7 +688,6 @@ def push(
     library_root: Path,
     actor: str,
     target_override: str | None = None,
-    sharing_override: str | None = None,
     dry_run: bool = False,
     cache_dir: Path | None = None,
 ) -> SyncResult:
@@ -710,8 +709,6 @@ def push(
         target_override: If set, overrides the row's ``agol_format``
             for this single push. Recorded in the changelog so the
             ad-hoc choice is auditable.
-        sharing_override: One of ``private`` / ``org`` / ``public``
-            (or ``None`` for the default org+Conservation-Atlas-group).
         dry_run: If True, computes the planned payload + returns a
             SyncResult marked ``action='push (dry-run)'`` without
             touching AGOL or the catalogue.
@@ -782,7 +779,7 @@ def push(
     properties = compute_item_properties(row)
     folder = compute_target_folder(row["category"])
     source_folder = compute_sources_folder()
-    sharing_payload = _resolve_sharing(config, gis, sharing_override)
+    sharing_payload = _resolve_sharing(config, gis)
 
     # Pre-create the AGOL folder(s) we'll need so item.move()
     # succeeds. AGOL's Item.move() requires the target folder to
@@ -1019,8 +1016,6 @@ def push(
     ]
     if target_override:
         note_parts.append(f"target overridden via CLI flag")
-    if sharing_override:
-        note_parts.append(f"sharing overridden via CLI flag: {sharing_override}")
     if annotation_parts:
         note_parts.extend(annotation_parts)
     note = " | ".join(note_parts)
@@ -2343,34 +2338,20 @@ def _extract_vtpk_sha_from_keywords(keywords: list[str]) -> str | None:
 
 # --- sharing -----------------------------------------------------------
 
-def _resolve_sharing(
-    config: AgolConfig,
-    gis,
-    sharing_override: str | None,
-) -> dict[str, Any]:
+def _resolve_sharing(config: AgolConfig, gis) -> dict[str, Any]:
     """Compute the sharing payload for ``item.sharing.shared_with``.
 
-    Default: org-visible + shared with the Y2Y Conservation Atlas
-    group. The group ID is resolved lazily (cached).
+    Always org-visible + shared with the Y2Y Conservation Atlas group:
+    the catalogue is the source of truth for the group, so a published
+    dataset is never outside it. The group ID is resolved lazily
+    (cached).
 
-    CLI ``--sharing`` flag values:
-        'private' → no sharing (only the owner can see)
-        'org'     → org-visible only, no group
-        'public'  → everyone, no group
+    The one exception is a test machine with ``Y2Y_AGOL_TEST_PRIVATE``
+    set: everything it publishes is private to its owner and outside
+    the group, so staff never see a test layer.
     """
-    if sharing_override == "private":
+    if config.test_private:
         return {"everyone": False, "org": False, "groups": []}
-    if sharing_override == "org":
-        return {"everyone": False, "org": True, "groups": []}
-    if sharing_override == "public":
-        return {"everyone": True, "org": True, "groups": []}
-    if sharing_override is not None:
-        raise AgolError(
-            f"unknown sharing override {sharing_override!r}; "
-            f"expected 'private', 'org', or 'public'."
-        )
-
-    # Default: org + Conservation Atlas group.
     group_id = resolve_group_id(gis, config)
     return {"everyone": False, "org": True, "groups": [group_id]}
 
@@ -2590,7 +2571,6 @@ def _push_batch(
     statuses: frozenset[str],
     library_root: Path,
     actor: str,
-    sharing_override: str | None = None,
     dry_run: bool = False,
 ) -> list[SyncResult]:
     """Push every active row whose ``sync_status`` is in ``statuses``.
@@ -2619,7 +2599,6 @@ def _push_batch(
             result = push(
                 db_path, did, gis, config,
                 library_root=library_root, actor=actor,
-                sharing_override=sharing_override,
                 dry_run=dry_run,
             )
         except AgolError as exc:
@@ -2662,7 +2641,6 @@ def push_all_dirty(
     *,
     library_root: Path,
     actor: str,
-    sharing_override: str | None = None,
     dry_run: bool = False,
 ) -> list[SyncResult]:
     """Push every active row whose ``sync_status='pending_push'``.
@@ -2674,7 +2652,7 @@ def push_all_dirty(
         db_path, gis, config,
         statuses=frozenset({"pending_push"}),
         library_root=library_root, actor=actor,
-        sharing_override=sharing_override, dry_run=dry_run,
+        dry_run=dry_run,
     )
 
 
@@ -2685,7 +2663,6 @@ def push_all_unpublished(
     *,
     library_root: Path,
     actor: str,
-    sharing_override: str | None = None,
     dry_run: bool = False,
 ) -> list[SyncResult]:
     """Push every active row whose ``sync_status='unpublished'``.
@@ -2700,7 +2677,7 @@ def push_all_unpublished(
         db_path, gis, config,
         statuses=frozenset({"unpublished"}),
         library_root=library_root, actor=actor,
-        sharing_override=sharing_override, dry_run=dry_run,
+        dry_run=dry_run,
     )
 
 
@@ -2993,7 +2970,7 @@ def try_auto_remove(
     AGOL item. Same contract: a no-op when ``Y2Y_AGOL_AUTO_PUSH=false``,
     never raises, and any AGOL failure is swallowed and audited. On
     failure the row keeps its ``agol_item_id``, so the next
-    ``y2y agol-sync reconcile`` retries the removal.
+    ``y2y reconcile`` retries the removal.
 
     A deprecated dataset whose layer is still in use is not deleted:
     it is kept with the Deprecated badge until the next removal review
@@ -3050,7 +3027,7 @@ def try_auto_remove(
         _audit(
             f"AGOL removal attempt after {trigger} failed: {exc}. Row "
             f"is still linked to {row.get('agol_item_id')!r}; next "
-            f"`y2y agol-sync reconcile` will retry."
+            f"`y2y reconcile` will retry."
         )
         return None
 
@@ -3076,7 +3053,7 @@ def try_auto_push(
       offline, AGOL 5xx, validation error) is **swallowed**. The
       catalogue stays in its post-mutation state (``sync_status``
       already marked ``pending_push`` by ``_maybe_mark_dirty`` if it
-      was ``clean``); a follow-up ``y2y agol-sync reconcile`` or
+      was ``clean``); a follow-up ``y2y reconcile`` or
       ``push --all-dirty`` retries it.
     * On any non-trivial failure we append a structured ``metadata``
       changelog entry so the audit trail records *why* the auto-push
@@ -3141,7 +3118,7 @@ def try_auto_push(
                     f"auto-push deferred after {trigger}: AGOL connection "
                     f"unavailable ({exc.__class__.__name__}). Row stays "
                     f"sync_status={sync_status!r}; next "
-                    f"`y2y agol-sync reconcile` will retry."
+                    f"`y2y reconcile` will retry."
                 ),
             )
         except Exception:
@@ -3170,7 +3147,7 @@ def try_auto_push(
                     f"auto-push attempt after {trigger} failed: {exc}. "
                     f"Steward action: re-run `y2y agol-sync push "
                     f"{dataset_id}` to surface the error directly, or "
-                    f"`y2y agol-sync reconcile` to retry in a batch."
+                    f"`y2y reconcile` to retry in a batch."
                 ),
             )
         except Exception:
@@ -3941,7 +3918,7 @@ def pull(
                 f"pull --reject for {dataset_id!r}: row flipped to "
                 f"pending_push but push failed: {exc}. Row stays at "
                 f"pending_push; retry with `y2y agol-sync push "
-                f"{dataset_id}` or `y2y agol-sync reconcile`."
+                f"{dataset_id}` or `y2y reconcile`."
             ) from exc
 
     # --- accept_agol → absorb AGOL values into the catalogue --------
@@ -4263,12 +4240,17 @@ class ReconcileReport(NamedTuple):
     """Aggregate outcome of a single ``reconcile_bidirectional`` run."""
 
     timestamp_iso: str
-    report_path: Path
+    # None when the caller asked for no file (``write_report=False``),
+    # as ``y2y reconcile`` does: it folds ``report_lines`` into its own
+    # single report.
+    report_path: Path | None
     outcomes: list[ReconcileOutcome]
     counts_by_bucket: dict[str, int]
-    # Two-way check against the Conservation Atlas group (read-only).
+    # Two-way check against the Conservation Atlas group.
     # A ``pipeline.agol_group_audit.GroupAudit``; see that module.
     group_audit: Any = None
+    # The report body as markdown lines, without a document title.
+    report_lines: tuple[str, ...] = ()
     # Active external layers whose provider service did not answer.
     external_unreachable: tuple[ExternalUnreachable, ...] = ()
 
@@ -4303,8 +4285,13 @@ def reconcile_bidirectional(
     reports_dir: Path,
     dry_run: bool = False,
     today: Any = None,
+    write_report: bool = True,
 ) -> ReconcileReport:
     """Bidirectional AGOL ↔ catalogue reconciliation.
+
+    This is the ArcGIS Online step of ``y2y reconcile``, which calls it
+    with ``write_report=False`` and puts the returned ``report_lines``
+    into the single weekly report.
 
     First deals with retired rows still on AGOL
     (:func:`retire_from_agol`). A ``tombstoned`` row's item is deleted.
@@ -4340,10 +4327,9 @@ def reconcile_bidirectional(
       states encode steward intent or open conflicts and aren't
       reconcile's territory.
 
-    A markdown report is written to
-    ``reports/agol_reconcile_<timestamp>.md`` with one section per
-    bucket; the steward's weekly cron job greps it for non-empty
-    push_failed / pulled_flag sections.
+    The outcome is rendered as markdown (``report_lines``), one
+    section per bucket. With ``write_report=True`` it is also written
+    to ``reports/agol_reconcile_<timestamp>.md``.
 
     Args:
         db_path: SQLite catalogue path.
@@ -4356,12 +4342,16 @@ def reconcile_bidirectional(
             catalogue or contacting AGOL for push attempts; still
             writes a report capturing the planned actions.
 
-    After the per-row pass, a read-only **group audit** compares the
+    After the per-row pass, a **group audit** compares the
     Conservation Atlas group with the catalogue in both directions
     (:mod:`pipeline.agol_group_audit`) and its findings are appended
-    to the same report. The audit runs in dry-run mode too, since it
-    changes nothing. If it cannot run (AGOL unreachable, group not
-    found) the report says so and the reconcile still completes.
+    to the same report. The catalogue is the source of truth for the
+    group, so a catalogue dataset that is on AGOL but not shared to
+    the group is shared to it here (:func:`share_missing_to_group`);
+    everything else the audit finds is reported, not changed. The
+    audit runs in dry-run mode too, when it changes nothing. If it
+    cannot run (AGOL unreachable, group not found) the report says so
+    and the reconcile still completes.
 
     Returns the ``ReconcileReport`` with per-row outcomes + bucket
     counts + the group audit. Row handling is catalogue-centric; the
@@ -4675,20 +4665,31 @@ def reconcile_bidirectional(
             f"{exc.__class__.__name__}: {exc}",
         )
 
-    # --- write markdown report ---------------------------------------
+    # The catalogue is the source of truth for the group: share any
+    # catalogue dataset that is on AGOL but missing from it.
+    # (Not on a test machine publishing privately: its layers are
+    # outside the group on purpose.)
+    if not dry_run and group_audit.error is None and not config.test_private:
+        group_audit = share_missing_to_group(
+            group_audit, db_path, gis, config, actor=actor,
+        )
+
+    # --- markdown report ---------------------------------------------
     timestamp_iso = utc_now_iso()
-    reports_dir.mkdir(parents=True, exist_ok=True)
-    from .utils import utc_now_compact
-    report_path = reports_dir / f"agol_reconcile_{utc_now_compact()}.md"
-    _write_agol_reconcile_report(
-        report_path=report_path,
-        timestamp_iso=timestamp_iso,
-        outcomes=outcomes,
-        buckets=buckets,
-        dry_run=dry_run,
-        group_audit=group_audit,
+    report_lines = _render_agol_reconcile(
+        outcomes=outcomes, buckets=buckets, group_audit=group_audit,
         external_unreachable=external_unreachable,
     )
+    report_path: Path | None = None
+    if write_report:
+        reports_dir.mkdir(parents=True, exist_ok=True)
+        from .utils import utc_now_compact
+        report_path = reports_dir / f"agol_reconcile_{utc_now_compact()}.md"
+        mode = "dry-run" if dry_run else "applied"
+        title = f"# AGOL bidirectional reconcile — {timestamp_iso} ({mode})"
+        report_path.write_text(
+            "\n".join([title, "", *report_lines]) + "\n", encoding="utf-8",
+        )
 
     return ReconcileReport(
         timestamp_iso=timestamp_iso,
@@ -4696,7 +4697,66 @@ def reconcile_bidirectional(
         outcomes=outcomes,
         counts_by_bucket=buckets,
         group_audit=group_audit,
+        report_lines=tuple(report_lines),
         external_unreachable=external_unreachable,
+    )
+
+
+def share_missing_to_group(
+    audit: Any,
+    db_path: Path,
+    gis,
+    config: AgolConfig,
+    *,
+    actor: str,
+) -> Any:
+    """Share catalogue datasets that are on AGOL but not in the group.
+
+    Takes a ``GroupAudit`` and returns it with each dataset it could
+    share moved from ``not_in_group`` to ``shared_to_group``. One that
+    AGOL refused stays in ``not_in_group`` with the reason, and is
+    tried again at the next reconcile. Logged as a ``metadata``
+    changelog entry. Never raises.
+    """
+    from . import inventory_manager
+    from .utils import utc_now_iso
+
+    if not audit.not_in_group:
+        return audit
+
+    shared: list[Any] = []
+    remaining: list[Any] = []
+    for finding in audit.not_in_group:
+        try:
+            item = gis.content.get(finding.agol_item_id)
+            if item is None:
+                raise AgolError("the AGOL item no longer exists")
+            warnings = _apply_sharing(item, _resolve_sharing(config, gis))
+            if warnings:
+                raise AgolError("; ".join(warnings))
+        except Exception as exc:  # noqa: BLE001 - report it, keep going
+            remaining.append(finding._replace(
+                note=f"{finding.note}; could not share it to the group: {exc}",
+            ))
+            continue
+        inventory_manager.append_changelog(
+            db_path,
+            timestamp=utc_now_iso(),
+            action="metadata",
+            dataset_id=finding.dataset_id,
+            actor=actor,
+            path=None,
+            detail=(
+                f"reconcile shared AGOL item {finding.agol_item_id} to the "
+                f"{audit.group_name} group (it was on AGOL but not in the "
+                f"group; {finding.note})"
+            ),
+        )
+        shared.append(finding._replace(note=f"was: {finding.note}"))
+
+    return audit._replace(
+        not_in_group=remaining,
+        shared_to_group=[*audit.shared_to_group, *shared],
     )
 
 
@@ -4776,40 +4836,42 @@ _RECONCILE_BUCKET_HEADINGS: dict[str, str] = {
 }
 
 
-def _write_agol_reconcile_report(
+# Buckets that are never shown in the report: nothing happened and
+# nothing is needed.
+_RECONCILE_QUIET_BUCKETS: frozenset[str] = frozenset({"clean_confirmed"})
+
+
+def _render_agol_reconcile(
     *,
-    report_path: Path,
-    timestamp_iso: str,
     outcomes: list[ReconcileOutcome],
     buckets: dict[str, int],
-    dry_run: bool,
     group_audit: Any = None,
     external_unreachable: tuple[ExternalUnreachable, ...] = (),
-) -> None:
-    """Render the bidirectional-reconcile outcome to markdown."""
-    mode = "dry-run" if dry_run else "applied"
-    lines: list[str] = [
-        f"# AGOL bidirectional reconcile — {timestamp_iso} ({mode})",
-        "",
-        "## Summary",
-        "",
+) -> list[str]:
+    """Render the bidirectional-reconcile outcome as markdown lines.
+
+    Only what there is to report. Rows confirmed unchanged are left
+    out, and so is every bucket with nothing in it; a run with nothing
+    to report returns no sync lines at all.
+    """
+    lines: list[str] = []
+    shown = [
+        b for b in _RECONCILE_BUCKET_ORDER
+        if b not in _RECONCILE_QUIET_BUCKETS and buckets.get(b, 0)
     ]
-    if not outcomes:
-        lines.extend(["_(no active rows — nothing to reconcile)_", ""])
-    else:
-        for bucket in _RECONCILE_BUCKET_ORDER:
-            n = buckets.get(bucket, 0)
-            if n:
-                lines.append(
-                    f"- {n:3d}  {_RECONCILE_BUCKET_HEADINGS[bucket]}"
-                )
+    if shown:
+        lines.extend(["## ArcGIS Online sync: summary", ""])
+        lines.extend(
+            f"- {buckets[b]:3d}  {_RECONCILE_BUCKET_HEADINGS[b]}"
+            for b in shown
+        )
         lines.append("")
 
     by_bucket: dict[str, list[ReconcileOutcome]] = {}
     for o in outcomes:
         by_bucket.setdefault(o.bucket, []).append(o)
 
-    for bucket in _RECONCILE_BUCKET_ORDER:
+    for bucket in shown:
         items = by_bucket.get(bucket, [])
         if not items:
             continue
@@ -4847,4 +4909,4 @@ def _write_agol_reconcile_report(
         from . import agol_group_audit
         lines.extend(agol_group_audit.render_markdown(group_audit))
 
-    report_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return lines

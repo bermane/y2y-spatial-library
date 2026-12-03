@@ -50,7 +50,10 @@ class Finding(NamedTuple):
 
 
 class ReconcileResult(NamedTuple):
-    report_path: Path
+    # None when the caller asked for no file (``write_report=False``),
+    # as ``y2y reconcile`` does: it folds ``report_lines`` into the
+    # single weekly report (see pipeline/weekly_reconcile.py).
+    report_path: Path | None
     library_files: int
     inventory_rows: int
     orphans: list[Finding]
@@ -75,6 +78,9 @@ class ReconcileResult(NamedTuple):
     # Datasets due for an update. A reminder for the steward, not a
     # finding: it is not part of ``total_findings``.
     updates: update_tracking.UpdateCheck
+    # The files-and-catalogue part of the report as markdown lines,
+    # without a document title and without the updates-due section.
+    report_lines: tuple[str, ...] = ()
 
     @property
     def total_findings(self) -> int:
@@ -99,6 +105,7 @@ def reconcile(
     actor: str,
     deep: bool = False,
     apply_drift: bool = True,
+    write_report: bool = True,
 ) -> ReconcileResult:
     """Detect drift, auto-resolve canonical-passing drift, write a report.
 
@@ -144,8 +151,9 @@ def reconcile(
         status = row.get("status")
 
         if not fp:
-            # An external reference layer has no library file to check;
-            # `y2y agol-sync reconcile` checks its service instead.
+            # An external reference layer has no library file to check.
+            # The ArcGIS Online step of `y2y reconcile` checks its
+            # service instead.
             if not external.is_external(row):
                 schema_violations.append(
                     Finding(did, "—", "inventory row has empty file_path")
@@ -305,10 +313,7 @@ def reconcile(
     # auto-refresh. See pipeline/update_tracking.py.
     updates = update_tracking.check(db_path)
 
-    report_path = _write_report(
-        reports_dir=reports_dir,
-        library_root=library_root,
-        db_path=db_path,
+    report_lines = _render_report(
         library_files=library_files,
         inventory_rows=inventory_rows,
         orphans=orphans,
@@ -320,9 +325,22 @@ def reconcile(
         vtpk_missing=vtpk_missing,
         vtpk_stale=vtpk_stale,
         vtpk_orphan=vtpk_orphan,
-        deep=deep,
         updates=updates,
     )
+    report_path: Path | None = None
+    if write_report:
+        mode = "deep" if deep else "fast"
+        report_path = reports_dir / f"reconcile_{utils.utc_now_compact()}_{mode}.md"
+        lines = [
+            f"# Reconcile report — {utils.utc_now_iso()} (mode: {mode})",
+            "",
+            f"- Library root: `{library_root}`",
+            f"- Inventory:    `{db_path}`",
+            "",
+            *report_lines,
+            *update_tracking.render_markdown(updates),
+        ]
+        report_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
     return ReconcileResult(
         report_path=report_path,
@@ -339,6 +357,7 @@ def reconcile(
         vtpk_orphan=vtpk_orphan,
         deep=deep,
         updates=updates,
+        report_lines=tuple(report_lines),
     )
 
 
@@ -421,11 +440,8 @@ def _detect_renames(
     return renames, remaining_ghosts, remaining_orphans
 
 
-def _write_report(
+def _render_report(
     *,
-    reports_dir: Path,
-    library_root: Path,
-    db_path: Path,
     library_files: set[str],
     inventory_rows: list[dict[str, Any]],
     orphans: list[Finding],
@@ -437,21 +453,15 @@ def _write_report(
     vtpk_missing: list[Finding],
     vtpk_stale: list[Finding],
     vtpk_orphan: list[Finding],
-    deep: bool,
     updates: update_tracking.UpdateCheck,
-) -> Path:
-    mode = "deep" if deep else "fast"
-    timestamp_safe = utils.utc_now_compact()
-    timestamp_iso = utils.utc_now_iso()
-    report_path = reports_dir / f"reconcile_{timestamp_safe}_{mode}.md"
+) -> list[str]:
+    """The files-and-catalogue part of the report, as markdown lines.
 
+    The summary is always there; a section with nothing in it is left
+    out.
+    """
     lines: list[str] = [
-        f"# Reconcile report — {timestamp_iso} (mode: {mode})",
-        "",
-        f"- Library root: `{library_root}`",
-        f"- Inventory:    `{db_path}`",
-        "",
-        "## Summary",
+        "## Files and catalogue: summary",
         "",
         f"- Files in library/: {len(library_files)}",
         f"- Rows in inventory: {len(inventory_rows)}",
@@ -469,14 +479,13 @@ def _write_report(
     ]
 
     def section(title: str, findings: list[Finding]) -> None:
+        if not findings:
+            return
         lines.append(f"## {title}")
         lines.append("")
-        if not findings:
-            lines.append("_(none)_")
-        else:
-            for f in findings:
-                did = f.dataset_id or "—"
-                lines.append(f"- `{did}` `{f.path}` — {f.reason}")
+        for f in findings:
+            did = f.dataset_id or "—"
+            lines.append(f"- `{did}` `{f.path}` — {f.reason}")
         lines.append("")
 
     section("Orphans (in library/ but not in inventory)", orphans)
@@ -501,7 +510,4 @@ def _write_report(
         "steward decides delete vs. switch target back)",
         vtpk_orphan,
     )
-    lines.extend(update_tracking.render_markdown(updates))
-
-    report_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    return report_path
+    return lines
