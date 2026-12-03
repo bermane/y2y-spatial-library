@@ -8,7 +8,7 @@ C:\Y2Y\y2y-spatial-library\.venv\Scripts\Activate.ps1
 # then pause OneDrive sync: system tray -> OneDrive -> gear -> Pause syncing
 ```
 
-`inventory/inventory.db` is the source of truth. The xlsx is a read-only view. AGOL is downstream.
+`inventory/inventory.db` is the source of truth. The xlsx is a view of it: edits made there reach the catalogue only through `y2y apply-edits`. AGOL is downstream.
 Commands are shown for Windows PowerShell. The data folder is the one `Y2Y_ROOT` points to.
 `<id>` is a dataset's `dataset_id` (`ds_01…`): look it up in `inventory\inventory.xlsx`.
 

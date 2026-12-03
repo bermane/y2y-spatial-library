@@ -52,7 +52,7 @@ y2y [--root DIRECTORY] COMMAND [ARGS]...
 - `y2y <command> --help` — full options for any command.
 
 **Source of truth:** `inventory/inventory.db` (SQLite). `inventory.xlsx`
-is a rendered read-only view. AGOL is a downstream publication target;
+is a rendered view of it, edited only through `y2y apply-edits` (§3). AGOL is a downstream publication target;
 catalogue mutations never block on it.
 
 **Common option — `--actor NAME`:** every mutating command accepts it to
@@ -333,8 +333,9 @@ the same push to AGOL.
 
 **What can be edited.** Every blue or orange column that `y2y update`
 accepts. A lighter-shade (optional) cell may be emptied; the others may
-not. `category`, `subcategory` and `source_url` can be changed for
-external layers only (for a file, use `y2y rename`). Changes to grey or
+not. `category` and `subcategory` can be changed for external layers
+only (for a file, use `y2y rename`). `source_url` is a grey column: change
+it with `y2y update`. Changes to grey or
 mauve columns, rows you add, and rows you delete are ignored: datasets
 are added with `y2y ingest` and removed with `y2y tombstone`. Sorting
 and filtering the sheet is fine; rows are matched by `dataset_id`.
@@ -1043,7 +1044,7 @@ name, group name, client id). Resolved group id cached in
 | `library/spatial/`         | Canonical typed datasets (source-of-truth files). |
 | `library/vtpk/`            | Ingested VTPKs for VTL rows. |
 | `inventory/inventory.db`   | **The catalogue — source of truth.** |
-| `inventory/inventory.xlsx` | Rendered read-only view. |
+| `inventory/inventory.xlsx` | Rendered view of the catalogue. Edits reach the catalogue only through `y2y apply-edits`. |
 | `reports/`                 | Weekly reconcile reports. |
 | `.y2y/`                    | Thumbnail + group-id caches (git-ignored). |
 
