@@ -86,7 +86,7 @@ version that is installed.
   and the deprecation rules. `y2y refresh` on an external layer checks
   the provider's service and moves a due update date on. `y2y update`
   can change their `category`, `subcategory` and `source_url`.
-  `y2y agol-sync reconcile` lists external services that no longer
+  `y2y reconcile` lists external services that no longer
   answer, and the group audit points out a provider's own item that is
   still in the group next to ours.
 - Migration 015 rebuilds the `datasets` table for this (new `source_url`

@@ -162,7 +162,7 @@ C:\Y2Y\y2y-spatial-library\.venv\Scripts\Activate.ps1</pre>
   <li><code>y2y --help</code> — list all commands. <code>y2y &lt;command&gt; --help</code> — options for one.</li>
   <li><code>y2y --version</code> — print the installed version (see <code>CHANGELOG.md</code>).</li>
 </ul>
-<div class="note"><strong>Source of truth:</strong> <code>inventory/inventory.db</code> (SQLite). <code>inventory.xlsx</code> is a rendered read-only view. AGOL is a downstream publication target — catalogue mutations never block on it.</div>
+<div class="note"><strong>Source of truth:</strong> <code>inventory/inventory.db</code> (SQLite). <code>inventory.xlsx</code> is a rendered view of it, edited only through <code>y2y apply-edits</code> (§3). AGOL is a downstream publication target — catalogue mutations never block on it.</div>
 <p><strong>Common option — <code>--actor NAME</code>:</strong> every mutating command accepts it to record who made the change in the changelog. Defaults to <code>$USER</code>, your login name on the machine (<code>USERNAME</code> on Windows).</p>
 
 <h2 class="sec" id="s2"><span class="num">2.</span>Ingest</h2>
@@ -284,7 +284,7 @@ The library file and the catalogue row are kept either way. Answering no changes
     <tr><td><code>--actor</code></td><td>Changelog actor. Defaults to <code>$USER</code>.</td></tr>
   </tbody>
 </table>
-<p><strong>What can be edited.</strong> Every blue or orange column that <code>y2y update</code> accepts. A lighter-shade (optional) cell may be emptied; the others may not. <code>category</code>, <code>subcategory</code> and <code>source_url</code> can be changed for external layers only (for a file, use <code>y2y rename</code>). Changes to grey or mauve columns, rows you add, and rows you delete are ignored: datasets are added with <code>y2y ingest</code> and removed with <code>y2y tombstone</code>. Sorting and filtering the sheet is fine; rows are matched by <code>dataset_id</code>.</p>
+<p><strong>What can be edited.</strong> Every blue or orange column that <code>y2y update</code> accepts. A lighter-shade (optional) cell may be emptied; the others may not. <code>category</code> and <code>subcategory</code> can be changed for external layers only (for a file, use <code>y2y rename</code>). <code>source_url</code> is a grey column: change it with <code>y2y update</code>. Changes to grey or mauve columns, rows you add, and rows you delete are ignored: datasets are added with <code>y2y ingest</code> and removed with <code>y2y tombstone</code>. Sorting and filtering the sheet is fine; rows are matched by <code>dataset_id</code>.</p>
 <p><strong>All or nothing.</strong> If any cell holds a value that is not valid, the command lists the problems and applies nothing. Fix the cells and run it again.</p>
 <p><strong>The catalogue stays the source of truth.</strong> The catalogue is backed up to the <code>backups</code> folder before the changes go in, and the sheet is rewritten from the catalogue afterwards.</p>
 <ul>
@@ -633,7 +633,7 @@ any-with-item ──deprecate, in use──&gt; unchanged (layer kept, Deprecate
     <tr><td><code>library/spatial/</code></td><td>Canonical typed datasets (source-of-truth files).</td></tr>
     <tr><td><code>library/vtpk/</code></td><td>Ingested VTPKs for VTL rows.</td></tr>
     <tr><td><code>inventory/inventory.db</code></td><td><strong>The catalogue — source of truth.</strong></td></tr>
-    <tr><td><code>inventory/inventory.xlsx</code></td><td>Rendered read-only view.</td></tr>
+    <tr><td><code>inventory/inventory.xlsx</code></td><td>Rendered view of the catalogue. Edits reach the catalogue only through <code>y2y apply-edits</code>.</td></tr>
     <tr><td><code>reports/</code></td><td>Weekly reconcile reports.</td></tr>
     <tr><td><code>.y2y/</code></td><td>Thumbnail + group-id caches (git-ignored).</td></tr>
   </tbody>
