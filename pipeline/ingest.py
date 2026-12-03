@@ -811,7 +811,7 @@ def _validate_declarations(row: dict[str, Any], processing_dir: Path) -> list[st
     if not (isinstance(did, str) and did.startswith("ds_") and len(did) >= 15):
         return ["dataset_id is malformed (locked column was edited or row is corrupt)"]
 
-    # A row with a source_url was added by `y2y add-external`. It only
+    # A row with a source_url came from external_layers.txt. It only
     # reaches this file-based check when its agol_format was changed.
     if row.get("source_url") is not None and str(row["source_url"]).strip():
         return [

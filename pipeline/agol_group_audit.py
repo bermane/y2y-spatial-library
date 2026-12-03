@@ -542,8 +542,9 @@ def render_markdown(audit: GroupAudit) -> list[str]:
             "",
             ("These were added to the group by hand, and the data lives "
             "on another organisation's server. For each one, either "
-            "bring it into the catalogue with `y2y add-external <url>` "
-            "(the address shown), which gives Y2Y a layer it can title, "
+            "bring it into the catalogue (put the address shown in "
+            "`queue\\incoming\\external_layers.txt` and run `y2y ingest`), "
+            "which gives Y2Y a layer it can title, "
             "tag and categorise without copying the data, or remove it "
             "from the group. Check the terms of use first. Each stays "
             "on this list every week until one of those is done."),
