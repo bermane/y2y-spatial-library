@@ -139,6 +139,10 @@ in this order, with `_validation_error` right after `ready`:
 `_validation_error` explains the problem. Fix the underlying issue, set
 `ready=TRUE`, re-run `y2y ingest --approve`.
 
+**Leftover rows:** if an older copy of `pending.xlsx` comes back (Excel or
+OneDrive merged copies), rows that were already approved are removed from the
+sheet and the command says how many. Nothing else is needed.
+
 **Typical flow**
 ```powershell
 # drop files into queue\incoming\

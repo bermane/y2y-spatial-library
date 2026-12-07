@@ -99,6 +99,10 @@ class ApproveResult(NamedTuple):
     # don't have a corresponding library/vtpk/<stem>.vtpk yet.
     # Default is empty so existing callers/tests don't break.
     vtpk_reminders: tuple[VtpkReminder, ...] = ()
+    # Rows removed from the sheet because their dataset is already in
+    # the catalogue (an older copy of pending.xlsx came back, or an
+    # earlier approve stopped before it saved the sheet).
+    already_in_catalogue: int = 0
 
 
 # Map source format → canonical (target) extension.
@@ -338,8 +342,37 @@ def approve(
     # AFTER successful promotion so failed/skipped rows aren't
     # spuriously flagged.
     vtpk_reminders: list[VtpkReminder] = []
+    already_in_catalogue = 0
 
-    for row in rows:
+    def _checkpoint(done: int) -> None:
+        """Save the sheet without the rows promoted so far.
+
+        Called after each promotion, so a stop partway through (a crash,
+        a closed window) does not leave approved rows in the sheet. A
+        failed write here is not an error: the save at the end is the
+        one that counts, and a row left behind is dropped as a leftover
+        by the next approve.
+        """
+        try:
+            pending_sheet.save_pending(pending_path, next_pending + rows[done:])
+        except OSError:
+            pass
+
+    for index, row in enumerate(rows):
+        # A row whose dataset is already in the catalogue is a leftover,
+        # whatever its ready flag says: an older copy of pending.xlsx
+        # came back (a sync tool or Excel merged it in), or an earlier
+        # approve stopped before it saved the sheet. Drop the row, and
+        # finish archiving its source if that step was cut short.
+        leftover_id = row.get("dataset_id")
+        if (
+            isinstance(leftover_id, str) and leftover_id.strip()
+            and inventory_manager.get_dataset(db_path, leftover_id) is not None
+        ):
+            _archive_source(row, processing_dir, archived_dir)
+            already_in_catalogue += 1
+            continue
+
         if not _is_ready(row):
             next_pending.append(row)
             skipped += 1
@@ -364,6 +397,7 @@ def approve(
                 failed += 1
                 continue
             promoted += 1
+            _checkpoint(index + 1)
             if auto_push:
                 from . import agol_sync
                 agol_sync.try_auto_push(
@@ -431,6 +465,7 @@ def approve(
             )
             _archive_source(row, processing_dir, archived_dir)
             promoted += 1
+            _checkpoint(index + 1)
             # Rev 3: if this row is targeted for VTL but doesn't
             # have a VTPK yet at the canonical location, flag it for
             # the steward. We re-query the catalogue after promotion
@@ -476,6 +511,7 @@ def approve(
         skipped=skipped,
         pending_deleted=deleted,
         vtpk_reminders=tuple(vtpk_reminders),
+        already_in_catalogue=already_in_catalogue,
     )
 
 
@@ -823,6 +859,16 @@ def _validate_declarations(row: dict[str, Any], processing_dir: Path) -> list[st
     if not src_name:
         return ["source_filename is missing from the row"]
     src_path = processing_dir / did / str(src_name)
+    if not (processing_dir / did).exists():
+        # No staged files at all, and (checked in approve) the dataset
+        # is not in the catalogue: the row does not belong to this sheet.
+        return [(
+            f"this row has no files: queue/processing/{did}/ does not exist "
+            f"and the dataset is not in the catalogue. The row is a leftover "
+            f"(an older copy of pending.xlsx came back). Delete the row. If "
+            f"the data still needs ingesting, put the files in "
+            f"queue/incoming/ and run `y2y ingest`"
+        )]
     if not src_path.exists():
         return [
             f"source file '{src_name}' not found in queue/processing/{did}/ "
