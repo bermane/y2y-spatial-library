@@ -283,10 +283,11 @@ def ingest(ctx: click.Context, approve_flag: bool, actor: str | None) -> None:
         if result.failed:
             console.print(
                 f"  [yellow]→ See the [bold]_validation_error[/bold] "
-                f"column in pending.xlsx for the failure reason. Fix "
-                f"the underlying issue, set [bold]ready[/bold] back to "
-                f"[bold]TRUE[/bold], and run `y2y ingest --approve` "
-                f"to try again.[/yellow]"
+                f"column in pending.xlsx: it gives the reason and what "
+                f"to do. After fixing a row, set [bold]ready[/bold] back "
+                f"to [bold]TRUE[/bold] and run `y2y ingest --approve` "
+                f"again. If it says to delete the row, delete it."
+                f"[/yellow]"
             )
         # Rev 3: surface VTPK reminders for newly-approved VTL rows
         # that don't yet have a VTPK on disk. Non-blocking; reconcile
