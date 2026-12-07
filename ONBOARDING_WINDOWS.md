@@ -328,6 +328,8 @@ organization until you remove it in step 6.
    ```
    If a row fails, its `ready` goes back to FALSE and the `_validation_error`
    column says why. Fix it, set `ready` to TRUE and approve again.
+   If it says it removed leftover rows, that is fine: those datasets were
+   already in the library.
 
    Because you are signed in to ArcGIS Online, approving also **publishes the
    layer straight away**, shared with the organization and the Y2Y

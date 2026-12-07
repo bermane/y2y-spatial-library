@@ -202,6 +202,7 @@ C:\Y2Y\y2y-spatial-library\.venv\Scripts\Activate.ps1</pre>
   <li><code>agol_item_id</code>: leave empty. It is filled in when the dataset is published.</li>
 </ul>
 <div class="note"><strong>On validation failure:</strong> the row's <code>ready</code> flips to <code>FALSE</code> and <code>_validation_error</code> explains why. Fix the issue, set <code>ready=TRUE</code>, re-run <code>y2y ingest --approve</code>.</div>
+<div class="note"><strong>Leftover rows:</strong> if an older copy of <code>pending.xlsx</code> comes back (Excel or OneDrive merged copies), rows that were already approved are removed from the sheet and the command says how many. Nothing else is needed.</div>
 <pre><span class="c"># drop files into queue/incoming/</span>
 <span class="k">y2y ingest</span>
 <span class="k">start</span> "$env:Y2Y_ROOT\queue\processing\pending.xlsx"   <span class="c"># edit + set ready=TRUE, close Excel</span>
