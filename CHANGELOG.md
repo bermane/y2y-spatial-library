@@ -4,6 +4,19 @@ Releases of the `y2y` pipeline code. The newest release is at the top. Each
 release is a git tag (`vX.Y.Z`) on `main`, and `y2y --version` prints the
 version that is installed.
 
+## 0.9.2 - 2026-12-07
+
+- `y2y ingest --approve` no longer fails with "source file ... not found in
+  queue/processing" on rows that were already approved. This happened when an
+  older copy of `pending.xlsx` came back after an approve (for example when
+  Excel or OneDrive merged copies of the sheet). A row whose dataset is
+  already in the catalogue is now removed from the sheet, and the command
+  says how many it removed.
+- A row that has no files and is not in the catalogue now says so plainly and
+  says what to do: delete the row, and ingest the files again if needed.
+- Approve saves `pending.xlsx` after each dataset instead of once at the end,
+  so stopping partway through does not leave approved rows in the sheet.
+
 ## 0.9.1 - 2026-12-03
 
 - Edit many datasets at once in Excel. Edit the blue and orange columns of

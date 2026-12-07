@@ -266,6 +266,12 @@ def ingest(ctx: click.Context, approve_flag: bool, actor: str | None) -> None:
         )
         if result.promoted:
             console.print(f"  catalogue:    [cyan]{db_path}[/cyan]")
+        if result.already_in_catalogue:
+            console.print(
+                f"  removed [bold]{result.already_in_catalogue}[/bold] "
+                f"leftover row(s) from pending.xlsx: already in the "
+                f"catalogue, nothing to do"
+            )
         if result.pending_deleted:
             console.print("  pending sheet drained and deleted")
         elif result.pending_path.exists():
