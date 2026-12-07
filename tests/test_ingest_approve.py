@@ -471,3 +471,118 @@ def test_pending_sheet_has_role_colours_and_legend(
         str(c.value) for r in wb["legend"].iter_rows() for c in r if c.value
     )
     assert "NA" in legend_text and "ArcGIS Online" in legend_text
+
+
+# --- leftover rows (an older copy of pending.xlsx came back) -------------
+
+def test_approve_drops_row_already_in_catalogue(project_tree, valid_gpkg_factory) -> None:
+    """A sync tool or Excel puts an older pending.xlsx back after approve."""
+    pending_path, row = _scan_then_load_row(project_tree, valid_gpkg_factory)
+    _fill_required(row)
+    pending_sheet.save_pending(pending_path, [row])
+    stale_copy = pending_path.read_bytes()
+
+    assert _approve(project_tree).promoted == 1
+    assert not pending_path.exists()
+    pending_path.write_bytes(stale_copy)
+
+    result = _approve(project_tree)
+
+    assert result.promoted == 0
+    assert result.failed == 0
+    assert result.already_in_catalogue == 1
+    assert result.pending_deleted is True
+    assert len(inventory_manager.load_inventory(project_tree["db"])) == 1
+
+
+def test_approve_drops_leftover_row_even_when_not_ready(
+    project_tree, valid_gpkg_factory,
+) -> None:
+    pending_path, row = _scan_then_load_row(project_tree, valid_gpkg_factory)
+    _fill_required(row)
+    pending_sheet.save_pending(pending_path, [row])
+    assert _approve(project_tree).promoted == 1
+    row["ready"] = False
+    pending_sheet.save_pending(pending_path, [row])
+
+    result = _approve(project_tree)
+
+    assert result.already_in_catalogue == 1
+    assert result.skipped == 0
+    assert result.pending_deleted is True
+
+
+def test_approve_leftover_row_finishes_archiving_its_source(
+    project_tree, valid_gpkg_factory,
+) -> None:
+    """Promotion was written but the move to archived/ was cut short."""
+    pending_path, row = _scan_then_load_row(project_tree, valid_gpkg_factory)
+    _fill_required(row)
+    pending_sheet.save_pending(pending_path, [row])
+    assert _approve(project_tree).promoted == 1
+    archived = project_tree["root"] / "queue" / "archived" / row["dataset_id"]
+    staging = project_tree["processing"] / row["dataset_id"]
+    archived.rename(staging)
+    pending_sheet.save_pending(pending_path, [row])
+
+    result = _approve(project_tree)
+
+    assert result.already_in_catalogue == 1
+    assert not staging.exists()
+    assert (archived / "streams_2024.gpkg").exists()
+
+
+def test_approve_row_with_no_files_and_not_in_catalogue_says_leftover(
+    project_tree, valid_gpkg_factory,
+) -> None:
+    """A row from another data root: no staging folder, not in the catalogue."""
+    import shutil
+
+    pending_path, row = _scan_then_load_row(project_tree, valid_gpkg_factory)
+    _fill_required(row)
+    pending_sheet.save_pending(pending_path, [row])
+    shutil.rmtree(project_tree["processing"] / row["dataset_id"])
+
+    result = _approve(project_tree)
+
+    assert result.failed == 1
+    remaining = pending_sheet.load_pending(pending_path)
+    error = remaining[0][pending_sheet.ERROR_COLUMN]
+    assert "leftover" in error and "Delete the row" in error
+
+
+def test_approve_saves_sheet_after_each_promotion(
+    project_tree, valid_gpkg_factory, monkeypatch,
+) -> None:
+    """A crash on a later row must not leave earlier approved rows behind."""
+    import pytest
+
+    for name in ("a_first.gpkg", "b_second.gpkg"):
+        valid_gpkg_factory(name, dest_dir=project_tree["incoming"])
+    ingest.scan(project_tree["incoming"], project_tree["processing"], project_tree["rejected"])
+    pending_path = project_tree["processing"] / pending_sheet.PENDING_FILENAME
+    rows = pending_sheet.load_pending(pending_path)
+    assert [r["source_filename"] for r in rows] == ["a_first.gpkg", "b_second.gpkg"]
+    for r in rows:
+        _fill_required(r, title=f"Title {r['source_filename']}")
+    pending_sheet.save_pending(pending_path, rows)
+
+    real = ingest._run_transformation
+
+    def crash_on_second(row, processing_dir):
+        if row["source_filename"] == "b_second.gpkg":
+            raise RuntimeError("simulated crash")
+        return real(row, processing_dir)
+
+    monkeypatch.setattr(ingest, "_run_transformation", crash_on_second)
+    with pytest.raises(RuntimeError):
+        _approve(project_tree)
+
+    left = pending_sheet.load_pending(pending_path)
+    assert [r["source_filename"] for r in left] == ["b_second.gpkg"]
+
+    monkeypatch.setattr(ingest, "_run_transformation", real)
+    result = _approve(project_tree)
+    assert result.promoted == 1
+    assert result.already_in_catalogue == 0
+    assert result.pending_deleted is True
