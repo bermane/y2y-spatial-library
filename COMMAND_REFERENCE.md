@@ -724,6 +724,15 @@ and are reported.
 private *source* in `_sources/` and the public *service* in the category
 folder (the `agol_item_id`). Imagery uses a no-source model (one item).
 
+**Edits made on AGOL are never overwritten unseen.** Before a push
+changes an existing layer, it checks whether the AGOL item was changed
+after the last sync. If it was, nothing is sent: the change you made in
+the catalogue is kept, the row becomes `pending_pull`, and the command
+says so. Review with `y2y agol-sync pull <id>`, then `--accept` to keep
+the AGOL edit or `--reject` to overwrite it with the catalogue. This
+applies to every push, including the automatic one after `update`,
+`apply-edits`, `rename` and `refresh`, and the weekly reconcile.
+
 **Data export:** the first time a feature layer is published, push turns
 on "Allow others to export to different formats", so anyone in the
 organization can download the data from the layer's item page. Later
@@ -865,9 +874,10 @@ surface mode.
 | Option          | Description |
 | --------------- | ----------- |
 | (no flag)       | Fetch + diff + mark `sync_status='conflict'`, log the per-field diff. No data changes. |
-| `--accept`      | Catalogue absorbs AGOL's drifted text fields (title, summary, description, tags, acknowledgements, terms_of_use). Marks `clean`. |
+| `--accept`      | Catalogue absorbs AGOL's drifted text fields (title, summary, description, tags, acknowledgements, terms_of_use). Lists what will change and asks first. Marks `clean`. |
 | `--reject`      | Re-push catalogue values to AGOL, overwriting the drift. (Flips to `pending_push`, then pushes.) |
-| `--all-pending` | Surface diffs for every `pending_pull` row (no auto-resolution). Mutually exclusive with `DATASET_ID` / `--accept` / `--reject`. |
+| `--all-pending` | Surface diffs for every `pending_pull` row. With `--accept`: accept every layer waiting on a pull (`pending_pull` or `conflict`) after one list and one confirmation. Not with `DATASET_ID` or `--reject`. |
+| `--yes`, `-y`   | With `--accept`: do not ask for confirmation. |
 | `--actor`       | Changelog actor. Defaults to `$USER`. |
 
 `--accept` skips the `categories` field — it's filesystem-bound; change
@@ -878,7 +888,39 @@ y2y agol-sync pull ds_01ABC               # surface the diff
 y2y agol-sync pull ds_01ABC --accept      # take AGOL's text edits
 y2y agol-sync pull ds_01ABC --reject      # re-assert the catalogue
 y2y agol-sync pull --all-pending          # review all drifted rows
+y2y agol-sync pull --all-pending --accept # take AGOL's edits for all of them
 ```
+
+### Formatting a description
+
+The `description` is the one field that keeps formatting on ArcGIS
+Online. Type these marks in the description cell (`pending.xlsx` or
+`inventory.xlsx`) or in `y2y update --set description="..."`:
+
+| Formatting    | Type in the cell                  |
+| ------------- | --------------------------------- |
+| New paragraph | a blank line                      |
+| Line break    | a new line in the cell (Alt+Enter) |
+| Bold          | `**text**`                        |
+| Italic        | `*text*`                          |
+| Bullet list   | lines starting with `- ` (or `* `) |
+| Numbered list | lines starting with `1. `, `2. `  |
+| Link          | `[label](https://...)`            |
+
+Excel reads a cell that starts with `-` as a formula, so if the
+description begins with a list, start those lines with `* ` instead.
+A bare web address becomes a clickable link. To show a `*` as itself
+next to text, put a backslash before it (`\*`). HTML typed in the cell is
+not interpreted; it shows as typed. `summary`, `terms_of_use` and
+`acknowledgements` are plain text: marks typed there show as typed.
+
+You can also style the description on the layer's ArcGIS Online item
+page and bring it back with `pull --accept`. The catalogue keeps
+paragraphs, line breaks, bold, italic, lists and links. A heading comes
+back as a bold line. Anything else (colour, font size, underline,
+alignment, images, tables) is listed before you confirm and is then
+removed from ArcGIS Online too, so both sides match. The words are
+always kept.
 
 ---
 
@@ -1137,6 +1179,7 @@ y2y refresh ds_01ABC                         # moves to its next review date
 y2y reconcile                     # flags drifted rows pending_pull
 y2y agol-sync pull --all-pending  # review each diff
 y2y agol-sync pull ds_01ABC --accept   # or --reject, per row
+y2y agol-sync pull --all-pending --accept   # or accept all of them at once
 ```
 
 ### Full health check

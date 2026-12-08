@@ -152,7 +152,8 @@
 
 <h2 class="sec">Resolve AGOL drift</h2>
 <pre><span class="k">y2y agol-sync pull</span> &lt;id&gt;             <span class="c"># show diff, mark conflict</span>
-<span class="k">y2y agol-sync pull</span> &lt;id&gt; --accept    <span class="c"># catalogue absorbs AGOL's text fields</span>
+<span class="k">y2y agol-sync pull</span> &lt;id&gt; --accept    <span class="c"># catalogue absorbs AGOL's text fields (lists changes, asks first)</span>
+<span class="k">y2y agol-sync pull --all-pending --accept</span>   <span class="c"># same, for every layer edited on AGOL</span>
 <span class="k">y2y agol-sync pull</span> &lt;id&gt; --reject    <span class="c"># re-push catalogue, overwrite AGOL</span>
 <span class="k">y2y agol-sync unpublish</span> &lt;id&gt;        <span class="c"># take an active dataset off AGOL; keep row</span></pre>
 
@@ -164,6 +165,8 @@
 <h2 class="sec">Quick reference</h2>
 <table>
   <tbody>
+    <tr><th>Formatting a description</th><td>blank line = new paragraph · <code>**bold**</code> · <code>*italic*</code> · lines starting <code>- </code> or <code>1. </code> = list · <code>[label](https://...)</code> = link. Or style it on the AGOL item page, then <code>pull --accept</code>: colour, font size, underline, images and tables are not kept. Summary, terms of use and acknowledgements stay plain text.</td></tr>
+    <tr><th>Edited on AGOL</th><td>A push never overwrites an AGOL edit you have not pulled. It stops and says so; run <code>y2y agol-sync pull &lt;id&gt;</code> then <code>--accept</code> or <code>--reject</code>.</td></tr>
     <tr><th>sync_status</th><td><code>unpublished</code> → <code>clean</code> ⇄ <code>pending_push</code> / <code>pending_pull</code> → <code>conflict</code> / <code>error</code></td></tr>
     <tr><th>agol_format</th><td><code>feature-layer</code> (vector) · <code>imagery-layer</code> (raster) · <code>vector-tile-layer</code> (vector + VTPK) · <code>external-layer</code> (another organisation's service, set for addresses in <code>external_layers.txt</code>)</td></tr>
     <tr><th>Which one</th><td><code>feature-layer</code> if staff query, filter, edit or download it. Consider <code>vector-tile-layer</code> for backdrops, or large layers (around 100 MB and up, see <code>source_size_mb</code>; a guide, not a rule) that are mostly viewed. Tiles cost far fewer credits to store.</td></tr>

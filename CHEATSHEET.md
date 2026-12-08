@@ -69,7 +69,8 @@ y2y agol-sync restyle <id>                   # reset one layer to the default st
 ### Resolve AGOL drift
 ```powershell
 y2y agol-sync pull <id>             # show diff, mark conflict
-y2y agol-sync pull <id> --accept   # catalogue absorbs AGOL's text fields
+y2y agol-sync pull <id> --accept   # catalogue absorbs AGOL's text fields (lists changes, asks first)
+y2y agol-sync pull --all-pending --accept   # same, for every layer edited on AGOL
 y2y agol-sync pull <id> --reject   # re-push catalogue, overwrite AGOL
 y2y agol-sync unpublish <id>       # take an active dataset off AGOL; keep row
 ```
@@ -77,6 +78,8 @@ y2y agol-sync unpublish <id>       # take an active dataset off AGOL; keep row
 ---
 
 **`sync_status`:** `unpublished` → `clean` ⇄ `pending_push` / `pending_pull` → `conflict` / `error`
+**Formatting a `description`:** blank line = new paragraph · `**bold**` · `*italic*` · lines starting `- ` or `1. ` = list · `[label](https://...)` = link. Or style it on the AGOL item page, then `pull --accept`: colour, font size, underline, images and tables are not kept. Summary, terms of use and acknowledgements stay plain text.
+**Edited on AGOL:** a push never overwrites an AGOL edit you have not pulled. It stops and says so; run `y2y agol-sync pull <id>` then `--accept` or `--reject`.
 **`agol_format`:** `feature-layer` (vector) · `imagery-layer` (raster) · `vector-tile-layer` (vector + VTPK) · `external-layer` (another organisation's service, set for addresses in `external_layers.txt`)
 **Which one:** `feature-layer` if staff query, filter, edit or download it. Consider `vector-tile-layer` for backdrops, or large layers (around 100 MB and up, see `source_size_mb`; a guide, not a rule) that are mostly viewed. Tiles cost far fewer credits to store.
 **Auto-sync:** edits & approvals publish to AGOL straight away when logged in. Tombstoning deletes the layer from AGOL (asks first). Deprecating deletes it only if nothing uses it; otherwise it stays, marked Deprecated, until the 1 April / 1 October review (delete with `agol-sync unpublish`, or `y2y snooze`).
