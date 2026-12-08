@@ -4,7 +4,7 @@ Releases of the `y2y` pipeline code. The newest release is at the top. Each
 release is a git tag (`vX.Y.Z`) on `main`, and `y2y --version` prints the
 version that is installed.
 
-## 0.9.3 - UNRELEASED
+## 0.9.3 - 2026-12-08
 
 - Formatted descriptions. A dataset's `description` can now carry simple
   formatting that shows on ArcGIS Online: a blank line starts a new
