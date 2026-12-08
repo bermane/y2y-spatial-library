@@ -466,6 +466,7 @@ The library file and the catalogue row are kept either way. Answering no changes
 </table>
 <p><strong>Rules:</strong> batch flags are mutually exclusive and can't take a <code>DATASET_ID</code>. Per-row failures mark that row <code>error</code> and the batch continues. VTL rows lacking a VTPK fail cleanly and are reported.</p>
 <div class="note"><strong>Per-row footprint:</strong> vectors and VTL produce two AGOL items — a private <em>source</em> in <code>_sources/</code> and the public <em>service</em> in the category folder (the <code>agol_item_id</code>). Imagery uses a no-source model (one item).</div>
+<div class="note"><strong>Edits made on AGOL are never overwritten unseen.</strong> Before a push changes an existing layer, it checks whether the AGOL item was changed after the last sync. If it was, nothing is sent: the change you made in the catalogue is kept, the row becomes <code>pending_pull</code>, and the command says so. Review with <code>y2y agol-sync pull &lt;id&gt;</code>, then <code>--accept</code> to keep the AGOL edit or <code>--reject</code> to overwrite it with the catalogue. This applies to every push, including the automatic one after <code>update</code>, <code>apply-edits</code>, <code>rename</code> and <code>refresh</code>, and the weekly reconcile.</div>
 <div class="note"><strong>Data export:</strong> the first time a feature layer is published, push turns on "Allow others to export to different formats", so anyone in the organization can download the data from the layer's item page. Later pushes leave that setting as it is on AGOL, so you can turn it off by hand for a dataset that must not be downloaded. Vector tile and imagery layers have no export setting and stay view-only.</div>
 <div class="note"><strong>Default style:</strong> the first time any layer is published, push gives it a standard look: polygons as an outline with no fill, lines and points in the colour of the dataset's category, continuous rasters on a viridis ramp and categorical rasters in discrete class colours, both 30% transparent. Every layer is visible at all zoom levels. Styling that came with the data is kept: a raster's own colour table is used, and a vector tile package you styled by attribute in ArcGIS Pro is published as built. Later pushes never touch the style, so anything you change in Map Viewer sticks. If the style cannot be set, push still succeeds and records an <code>[agol]</code> warning.</div>
 <h3>Reset a layer to the default style</h3>
@@ -515,9 +516,10 @@ The library file and the catalogue row are kept either way. Answering no changes
   <thead><tr><th>Option</th><th>Description</th></tr></thead>
   <tbody>
     <tr><td>(no flag)</td><td>Fetch + diff + mark <code>conflict</code>, log the per-field diff. No data changes.</td></tr>
-    <tr><td><code>--accept</code></td><td>Catalogue absorbs AGOL's drifted text fields (title, summary, description, tags, acknowledgements, terms_of_use). Marks <code>clean</code>.</td></tr>
+    <tr><td><code>--accept</code></td><td>Catalogue absorbs AGOL's drifted text fields (title, summary, description, tags, acknowledgements, terms_of_use). Lists what will change and asks first. Marks <code>clean</code>.</td></tr>
     <tr><td><code>--reject</code></td><td>Re-push catalogue values to AGOL, overwriting the drift.</td></tr>
-    <tr><td><code>--all-pending</code></td><td>Surface diffs for every <code>pending_pull</code> row (no auto-resolution). Mutually exclusive with <code>DATASET_ID</code> / <code>--accept</code> / <code>--reject</code>.</td></tr>
+    <tr><td><code>--all-pending</code></td><td>Surface diffs for every <code>pending_pull</code> row. With <code>--accept</code>: accept every layer waiting on a pull (<code>pending_pull</code> or <code>conflict</code>) after one list and one confirmation. Not with <code>DATASET_ID</code> or <code>--reject</code>.</td></tr>
+    <tr><td><code>--yes</code>, <code>-y</code></td><td>With <code>--accept</code>: do not ask for confirmation.</td></tr>
     <tr><td><code>--actor</code></td><td>Changelog actor. Defaults to <code>$USER</code>.</td></tr>
   </tbody>
 </table>
@@ -525,7 +527,24 @@ The library file and the catalogue row are kept either way. Answering no changes
 <pre><span class="k">y2y agol-sync pull</span> ds_01ABC               <span class="c"># surface the diff</span>
 <span class="k">y2y agol-sync pull</span> ds_01ABC --accept      <span class="c"># take AGOL's text edits</span>
 <span class="k">y2y agol-sync pull</span> ds_01ABC --reject      <span class="c"># re-assert the catalogue</span>
-<span class="k">y2y agol-sync pull --all-pending</span>          <span class="c"># review all drifted rows</span></pre>
+<span class="k">y2y agol-sync pull --all-pending</span>          <span class="c"># review all drifted rows</span>
+<span class="k">y2y agol-sync pull --all-pending --accept</span> <span class="c"># take AGOL's edits for all of them</span></pre>
+<h3>Formatting a description</h3>
+<p>The <code>description</code> is the one field that keeps formatting on ArcGIS Online. Type these marks in the description cell (<code>pending.xlsx</code> or <code>inventory.xlsx</code>) or in <code>y2y update --set description="..."</code>:</p>
+<table>
+  <thead><tr><th>Formatting</th><th>Type in the cell</th></tr></thead>
+  <tbody>
+    <tr><td>New paragraph</td><td>a blank line</td></tr>
+    <tr><td>Line break</td><td>a new line in the cell (Alt+Enter)</td></tr>
+    <tr><td>Bold</td><td><code>**text**</code></td></tr>
+    <tr><td>Italic</td><td><code>*text*</code></td></tr>
+    <tr><td>Bullet list</td><td>lines starting with <code>- </code> (or <code>* </code>)</td></tr>
+    <tr><td>Numbered list</td><td>lines starting with <code>1. </code>, <code>2. </code></td></tr>
+    <tr><td>Link</td><td><code>[label](https://...)</code></td></tr>
+  </tbody>
+</table>
+<p>Excel reads a cell that starts with <code>-</code> as a formula, so if the description begins with a list, start those lines with <code>* </code> instead. A bare web address becomes a clickable link. To show a <code>*</code> as itself next to text, put a backslash before it (<code>\*</code>). HTML typed in the cell is not interpreted; it shows as typed. <code>summary</code>, <code>terms_of_use</code> and <code>acknowledgements</code> are plain text: marks typed there show as typed.</p>
+<p>You can also style the description on the layer's ArcGIS Online item page and bring it back with <code>pull --accept</code>. The catalogue keeps paragraphs, line breaks, bold, italic, lists and links. A heading comes back as a bold line. Anything else (colour, font size, underline, alignment, images, tables) is listed before you confirm and is then removed from ArcGIS Online too, so both sides match. The words are always kept.</p>
 
 <h2 class="sec" id="s11"><span class="num">11.</span>AGOL: adopt</h2>
 <pre>y2y agol-sync adopt [--actor TEXT] DATASET_ID</pre>
@@ -693,7 +712,8 @@ any-with-item ──deprecate, in use──&gt; unchanged (layer kept, Deprecate
 <h3>Resolve AGOL-side edits</h3>
 <pre><span class="k">y2y reconcile</span>                     <span class="c"># flags drifted rows pending_pull</span>
 <span class="k">y2y agol-sync pull --all-pending</span>  <span class="c"># review each diff</span>
-<span class="k">y2y agol-sync pull</span> ds_01ABC --accept   <span class="c"># or --reject, per row</span></pre>
+<span class="k">y2y agol-sync pull</span> ds_01ABC --accept   <span class="c"># or --reject, per row</span>
+<span class="k">y2y agol-sync pull --all-pending --accept</span>   <span class="c"># or accept all of them at once</span></pre>
 
 <h3>Full health check</h3>
 <pre><span class="k">y2y reconcile --deep</span>              <span class="c"># files, AGOL sync, Atlas group, updates due</span>

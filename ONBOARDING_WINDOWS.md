@@ -669,6 +669,62 @@ Full detail is in `COMMAND_REFERENCE.html` under "External layers".
 
 ---
 
+## 10. Formatting a description
+
+A dataset's description can have paragraphs, bold titles, lists and links on
+ArcGIS Online. There are two ways to do it. Use whichever you prefer.
+
+**A. Style it on ArcGIS Online, then bring it back.**
+
+1. Open the layer's item page on ArcGIS Online and edit the description
+   there.
+2. Start a session as usual (activate the environment, pause OneDrive sync)
+   and run:
+   ```powershell
+   y2y agol-sync pull <dataset_id> --accept
+   ```
+   It lists what it will take from ArcGIS Online and asks before doing it.
+   Type `y`.
+
+   If you styled several layers, the weekly `y2y reconcile` lists them, and
+   this takes them all in one go:
+   ```powershell
+   y2y agol-sync pull --all-pending --accept
+   ```
+
+The catalogue keeps paragraphs, line breaks, bold, italic, lists and links.
+A heading becomes a bold line. Colour, font size, underline, alignment,
+images and tables are not kept: the command lists them first and, when you
+answer `y`, removes them from ArcGIS Online too. Your words are never
+removed.
+
+**B. Type it in the spreadsheet.** In the `description` cell:
+
+| To get        | Type                               |
+| ------------- | ---------------------------------- |
+| New paragraph | a blank line (Alt+Enter twice)     |
+| Bold          | `**text**`                         |
+| Italic        | `*text*`                           |
+| A list        | lines starting with `- ` or `1. `  |
+| A link        | `[label](https://...)`             |
+
+If the description starts with a list, use `* ` for the list lines: Excel
+reads a cell that starts with `-` as a formula.
+
+Then run `y2y apply-edits` (§8) as usual.
+
+Good to know:
+
+- Only the description takes formatting. The summary, terms of use and
+  acknowledgements are plain text.
+- If you edit a layer on ArcGIS Online and then change the same dataset in
+  the spreadsheet before pulling, `y2y` does not overwrite your ArcGIS Online
+  edit. It says `not sent to ArcGIS Online` and tells you to run
+  `y2y agol-sync pull <dataset_id>`, then `--accept` (keep the ArcGIS Online
+  version) or `--reject` (keep the spreadsheet version).
+
+---
+
 ## Quick help
 
 - `y2y --help` and `y2y <command> --help` — every command and option.
