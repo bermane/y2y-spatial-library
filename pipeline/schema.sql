@@ -151,6 +151,17 @@ CREATE TABLE IF NOT EXISTS datasets (
     --     the steward edits routinely.
     --   • xlsx readability becomes a sticking point with HTML-in-
     --     cells (Track 1's accepted tradeoff).
+    --
+    -- Update (0.9.3, 2026-12-08): the steward asked to format
+    -- descriptions, so `description` now follows a light form of
+    -- Track 2. It holds plain text with simple marks (blank line,
+    -- **bold**, *italic*, "- " and "1. " lists, [label](url)); push
+    -- renders them to HTML and pull --accept converts AGOL's HTML
+    -- back, dropping styling the marks cannot hold. The converter is
+    -- pipeline/rich_text.py (standard library only, no new dependency,
+    -- no schema change). Raw HTML typed in `description` is no longer
+    -- an escape hatch: it is escaped and shown literally. summary,
+    -- terms_of_use and acknowledgements stay plain text.
     -- ====================================================================
     summary                 TEXT NOT NULL,
     description             TEXT NOT NULL,

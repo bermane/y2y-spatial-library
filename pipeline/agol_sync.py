@@ -42,7 +42,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from . import inventory_manager, steward_fields, taxonomy
+from . import inventory_manager, rich_text, steward_fields, taxonomy
 from .agol_config import AgolConfig, cache_group_id
 from .utils import utc_now_iso
 
@@ -222,7 +222,7 @@ def compute_item_properties(row: dict[str, Any]) -> dict[str, Any]:
     ===========================  ================
     ``title``                    ``title``
     ``summary``                  ``snippet``
-    ``description``              ``description``
+    ``description`` (marks)      ``description`` (HTML)
     ``tags`` (``;``-delimited)   ``tags`` (list; ``NA`` → empty)
     ``acknowledgements``         ``accessInformation``
     ``terms_of_use``             ``licenseInfo``
@@ -254,7 +254,12 @@ def compute_item_properties(row: dict[str, Any]) -> dict[str, Any]:
     properties: dict[str, Any] = {
         "title": row.get("title"),
         "snippet": row.get("summary"),
-        "description": row.get("description"),
+        # The catalogue holds the description as plain text with simple
+        # formatting marks; AGOL shows HTML (pipeline/rich_text.py).
+        "description": (
+            rich_text.marks_to_html(row.get("description"))
+            if row.get("description") else row.get("description")
+        ),
         "tags": tags,
         "accessInformation": row.get("acknowledgements"),
         "licenseInfo": row.get("terms_of_use"),
@@ -690,6 +695,7 @@ def push(
     target_override: str | None = None,
     dry_run: bool = False,
     cache_dir: Path | None = None,
+    overwrite_agol_edits: bool = False,
 ) -> SyncResult:
     """Push a single catalogue row to AGOL.
 
@@ -714,6 +720,11 @@ def push(
             touching AGOL or the catalogue.
         cache_dir: Override the thumbnail/VTPK cache root
             (``.y2y`` under the project root by default).
+        overwrite_agol_edits: By default a push stops when the AGOL
+            item was changed after the last sync, so an edit made on
+            AGOL is never overwritten unseen: the row is flagged
+            ``pending_pull`` and nothing is sent. ``pull --reject``
+            passes True to overwrite on purpose.
 
     Returns:
         ``SyncResult`` describing the outcome and the new
@@ -746,6 +757,15 @@ def push(
             f"refusing to push {dataset_id!r}: sync_status is "
             f"{sync_status_before!r}; resolve via pull or unpublish first."
         )
+
+    # ----- guard: never overwrite an unseen edit made on AGOL ----------
+    if not dry_run and not overwrite_agol_edits:
+        stopped = _stop_push_for_agol_edit(
+            db_path, row, gis, actor=actor,
+            sync_status_before=sync_status_before,
+        )
+        if stopped is not None:
+            return stopped
 
     target = target_override or row.get("agol_format")
     # A dataset is an external layer or it is not; --target cannot turn
@@ -2506,6 +2526,78 @@ def _apply_sharing(item: Any, payload: dict[str, Any]) -> list[str]:
 
 # --- misc helpers ------------------------------------------------------
 
+PUSH_STOPPED_PREFIX = "push stopped"
+
+
+def _stop_push_for_agol_edit(
+    db_path: Path,
+    row: dict[str, Any],
+    gis,
+    *,
+    actor: str,
+    sync_status_before: str,
+) -> SyncResult | None:
+    """Stop a push that would overwrite an edit made on AGOL.
+
+    Uses the same test as the weekly reconcile: the AGOL item's
+    ``modified`` time is later than the row's ``last_synced_at``. When
+    it is, the row is flagged ``pending_pull`` (the catalogue edit that
+    led to this push is already saved and is kept), a changelog line is
+    written, and a ``SyncResult`` whose note starts with
+    :data:`PUSH_STOPPED_PREFIX` is returned. Returns ``None`` when the
+    push may go ahead, including when AGOL cannot be asked: the push
+    itself then reports any real connection problem.
+    """
+    from . import inventory_manager
+    from .utils import utc_now_iso
+
+    agol_item_id = row.get("agol_item_id")
+    last_synced = row.get("last_synced_at")
+    if not agol_item_id or not last_synced:
+        return None
+    try:
+        item = gis.content.get(agol_item_id)
+    except Exception:
+        return None
+    if item is None:
+        return None
+    modified_iso = _agol_modified_iso(item)
+    if modified_iso is None or modified_iso <= last_synced:
+        return None
+
+    dataset_id = row["dataset_id"]
+    note = (
+        f"{PUSH_STOPPED_PREFIX}: the layer was edited on ArcGIS Online "
+        f"after the last sync (AGOL changed {modified_iso}, last sync "
+        f"{last_synced}). Nothing was sent. Review with `y2y agol-sync "
+        f"pull {dataset_id}`, then `--accept` to keep the ArcGIS Online "
+        f"edit or `--reject` to overwrite it with the catalogue."
+    )
+    inventory_manager.update_dataset(
+        db_path, dataset_id, {"sync_status": "pending_pull"},
+    )
+    inventory_manager.append_changelog(
+        db_path,
+        timestamp=utc_now_iso(),
+        action="metadata",
+        dataset_id=dataset_id,
+        actor=actor,
+        path=row.get("file_path"),
+        field_changed="sync_status",
+        old_value=sync_status_before,
+        new_value="pending_pull",
+        detail=note,
+    )
+    return SyncResult(
+        dataset_id=dataset_id,
+        action="push",
+        sync_status_before=sync_status_before,
+        sync_status_after="pending_pull",
+        agol_item_id=agol_item_id,
+        note=note,
+    )
+
+
 def _strip_internal(properties: dict[str, Any]) -> dict[str, Any]:
     """Remove any ``_underscore``-prefixed bookkeeping keys before AGOL upload."""
     return {k: v for k, v in properties.items() if not k.startswith("_")}
@@ -3376,17 +3468,18 @@ def _diff_adoption_fields(
     if cat_snippet != agol_snippet:
         diffs.append(("snippet", agol_snippet, cat_snippet))
 
-    # Description — HTML-permitting on the AGOL side. Use semantic
-    # equivalence so structural-only HTML wrapping doesn't false-flag
-    # as drift (Track 1, schema.sql future-work block). Raw values
-    # preserved in the diff output so the steward sees what AGOL
-    # actually has.
-    cat_desc_raw = expected.get("description")
+    # Description: the catalogue holds text with simple formatting
+    # marks, AGOL holds HTML. AGOL's HTML is converted to marks before
+    # comparing (pipeline/rich_text.py), so the many ways AGOL's editor
+    # spells the same formatting are not drift. The AGOL side of the
+    # diff is given in marks form: that is what `pull --accept` stores
+    # and what the steward reads in the spreadsheet.
+    cat_desc_raw = row.get("description")
     agol_desc_raw = getattr(item, "description", None)
-    if not _texts_semantically_equal(cat_desc_raw, agol_desc_raw):
+    if not rich_text.matches_agol(cat_desc_raw, agol_desc_raw):
         diffs.append((
             "description",
-            _str(agol_desc_raw),
+            rich_text.html_to_marks(agol_desc_raw)[0],
             _str(cat_desc_raw),
         ))
 
@@ -3910,6 +4003,7 @@ def pull(
             return push(
                 db_path, dataset_id, gis, config,
                 library_root=library_root, actor=actor,
+                overwrite_agol_edits=True,
             )
         except AgolError as exc:
             # Push failed — leave row at pending_push so retry/reconcile
@@ -3966,12 +4060,43 @@ def pull(
             row.get("internal_notes"), note_addition,
         )
 
+    # The description comes back as text with formatting marks (the
+    # diff already carries it in that form). AGOL may hold styling that
+    # marks cannot keep, or spell the formatting its own way, so the
+    # cleaned version is sent back: both sides then match exactly and
+    # nothing disappears by surprise on a later push.
+    dropped: list[str] = []
+    resend_failed: str | None = None
+    if "description" in updates:
+        dropped = rich_text.html_to_marks(
+            getattr(item, "description", None)
+        )[1]
+        try:
+            item.update(item_properties={
+                "description": rich_text.marks_to_html(updates["description"]),
+            })
+            updates["last_synced_at"] = utc_now_iso()
+        except Exception as exc:
+            # The catalogue write below still happens. The row waits as
+            # pending_push and the next push sends the cleaned text.
+            resend_failed = f"{exc.__class__.__name__}: {exc}"
+            updates["sync_status"] = "pending_push"
+
     inventory_manager.update_dataset(db_path, dataset_id, updates)
     detail = (
         f"pull --accept: catalogue absorbed {len(absorbed)} drifted "
         f"field(s) from AGOL item {agol_item_id!r}"
         + (f"; skipped {len(skipped)} non-absorbable diff(s)" if skipped else "")
         + f". Per-field absorption: {'; '.join(absorbed) or '(none)'}.\n"
+        + (
+            "Description styling removed (the catalogue cannot hold it): "
+            f"{', '.join(dropped)}.\n" if dropped else ""
+        )
+        + (
+            "Could not send the cleaned description back to AGOL "
+            f"({resend_failed}); row left pending_push.\n"
+            if resend_failed else ""
+        )
         + f"Original diff:\n{diff_summary}"
     )
     inventory_manager.append_changelog(
@@ -3983,20 +4108,98 @@ def pull(
         path=row.get("file_path"),
         field_changed="sync_status",
         old_value=sync_status_before,
-        new_value="clean",
+        new_value=updates["sync_status"],
         detail=detail,
     )
     return SyncResult(
         dataset_id=dataset_id,
         action="pull",
         sync_status_before=sync_status_before,
-        sync_status_after="clean",
+        sync_status_after=updates["sync_status"],
         agol_item_id=agol_item_id,
         note=(
             f"absorbed {len(absorbed)} field(s) from AGOL"
             + (f"; skipped {len(skipped)}" if skipped else "")
+            + (
+                f"; description styling removed: {', '.join(dropped)}"
+                if dropped else ""
+            )
+            + (
+                "; the cleaned description could not be sent back to "
+                "ArcGIS Online yet, the next push will send it"
+                if resend_failed else ""
+            )
         ),
     )
+
+
+class AcceptPreview(NamedTuple):
+    """What ``pull --accept`` would do to one row, before it does it."""
+
+    dataset_id: str
+    title: str
+    fields: list[str]            # AGOL field names that differ
+    dropped_styling: list[str]   # description styling that would be removed
+    error: str | None = None
+
+
+def preview_accept(
+    db_path: Path, gis, dataset_ids: list[str] | None = None,
+) -> list[AcceptPreview]:
+    """Read-only look at what accepting AGOL's edits would change.
+
+    With ``dataset_ids`` it covers those rows; without, every active
+    row waiting on a pull (``pending_pull`` or ``conflict``). Nothing is
+    written to the catalogue or to AGOL. The CLI shows the result, with
+    the styling each description would lose, before asking the steward
+    to confirm.
+    """
+    from . import inventory_manager
+
+    if dataset_ids is None:
+        rows = [
+            r for r in inventory_manager.load_inventory(db_path)
+            if r.get("status") == "active"
+            and r.get("sync_status") in ("pending_pull", "conflict")
+        ]
+    else:
+        rows = []
+        for did in dataset_ids:
+            row = inventory_manager.get_dataset(db_path, did)
+            if row is None:
+                raise AgolError(f"dataset_id {did!r} not in catalogue")
+            rows.append(row)
+
+    previews: list[AcceptPreview] = []
+    for row in rows:
+        did = row["dataset_id"]
+        title = row.get("title") or did
+        try:
+            item = (
+                gis.content.get(row["agol_item_id"])
+                if row.get("agol_item_id") else None
+            )
+        except Exception as exc:
+            previews.append(AcceptPreview(
+                did, title, [], [],
+                error=f"could not read the ArcGIS Online item: {exc}",
+            ))
+            continue
+        if item is None:
+            previews.append(AcceptPreview(
+                did, title, [], [],
+                error="the ArcGIS Online item no longer exists",
+            ))
+            continue
+        diffs = _diff_adoption_fields(row, item)
+        fields = [field for field, _agol, _cat in diffs]
+        dropped: list[str] = []
+        if "description" in fields:
+            dropped = rich_text.html_to_marks(
+                getattr(item, "description", None)
+            )[1]
+        previews.append(AcceptPreview(did, title, fields, dropped))
+    return previews
 
 
 def pull_all_pending(
@@ -4006,8 +4209,13 @@ def pull_all_pending(
     *,
     library_root: Path,
     actor: str,
+    resolution: str | None = None,
 ) -> list[SyncResult]:
     """Surface diffs for every ``pending_pull`` row.
+
+    With ``resolution='accept_agol'`` it instead accepts AGOL's edits
+    for every row waiting on a pull, ``conflict`` rows included (the
+    CLI asks the steward to confirm first; see :func:`preview_accept`).
 
     Iterates all ``status='active'``, ``sync_status='pending_pull'``
     rows and calls ``pull()`` with no resolution, so each gets its
@@ -4023,7 +4231,9 @@ def pull_all_pending(
     rows = [
         r for r in inventory_manager.load_inventory(db_path)
         if r.get("status") == "active"
-        and r.get("sync_status") == "pending_pull"
+        and r.get("sync_status") in (
+            ("pending_pull", "conflict") if resolution else ("pending_pull",)
+        )
     ]
     results: list[SyncResult] = []
     for row in rows:
@@ -4032,15 +4242,15 @@ def pull_all_pending(
             result = pull(
                 db_path, did, gis, config,
                 library_root=library_root, actor=actor,
-                resolution=None,
+                resolution=resolution,
             )
             results.append(result)
         except AgolError as exc:
             results.append(SyncResult(
                 dataset_id=did,
                 action="pull",
-                sync_status_before="pending_pull",
-                sync_status_after="pending_pull",
+                sync_status_before=row.get("sync_status") or "pending_pull",
+                sync_status_after=row.get("sync_status") or "pending_pull",
                 agol_item_id=row.get("agol_item_id"),
                 note=str(exc),
                 error=str(exc),
@@ -4484,7 +4694,13 @@ def reconcile_bidirectional(
                     dataset_id=did, title=title,
                     sync_status_before=status,
                     sync_status_after=result.sync_status_after,
-                    bucket="pushed",
+                    # A push stopped to protect an edit made on AGOL
+                    # is reported with the other layers to review.
+                    bucket=(
+                        "pulled_flag"
+                        if result.sync_status_after == "pending_pull"
+                        else "pushed"
+                    ),
                     note=result.note,
                 ))
             except AgolError as exc:
@@ -4614,7 +4830,11 @@ def reconcile_bidirectional(
                     dataset_id=did, title=title,
                     sync_status_before=status,
                     sync_status_after=result.sync_status_after,
-                    bucket="error_retry_ok",
+                    bucket=(
+                        "pulled_flag"
+                        if result.sync_status_after == "pending_pull"
+                        else "error_retry_ok"
+                    ),
                     note=result.note,
                 ))
             except AgolError as exc:

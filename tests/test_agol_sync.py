@@ -168,7 +168,9 @@ def test_compute_item_properties_maps_extrinsic_fields() -> None:
     props = agol_sync.compute_item_properties(_sample_row())
     assert props["title"] == "Streams 2024"
     assert props["snippet"] == "Streams of the Y2Y region (2024 update)."
-    assert props["description"] == "Plain-text long-form description."
+    # The description goes to AGOL as HTML built from the catalogue's
+    # formatting marks (pipeline/rich_text.py).
+    assert props["description"] == "<p>Plain-text long-form description.</p>"
     assert props["accessInformation"] == "Y2Y team; Smith et al. 2024"
     assert props["licenseInfo"] == "Internal use only."
 

@@ -316,7 +316,7 @@ placeholder metadata would erode that invariant over time.
 | ------------------ | ----------------------- | ------------------------------------------------------------------------- |
 | `title`            | string                  | AGOL item title. Title Case display string authored by the steward. Scan pre-fills it with the source file name minus its extension (`Y2Y_RegionBoundary.shp` gives `Y2Y_RegionBoundary`) as a starting point to edit; it is still required. The corresponding inventory record of the *file* is `file_path`; `title` is what AGOL users see. |
 | `summary`          | string (short)          | AGOL "snippet". One sentence; ~250 chars.                                 |
-| `description`      | string (plain text)     | AGOL description. Plain text only — no HTML, no rich formatting.          |
+| `description`      | string (text with marks) | AGOL description. Plain text with simple formatting marks (blank line = paragraph, `**bold**`, `*italic*`, `- ` / `1. ` lists, `[label](url)` links), converted to HTML on push and back on `pull --accept`. HTML typed here is shown literally. See `pipeline/rich_text.py`. |
 | `tags`             | string (`;`-delimited)  | Flat list; not a join table. e.g., `caribou;telemetry;central_selkirks`. Never empty: a dataset with no tags stores the marker `NA`, which is recognised in any letter case, cannot be mixed with real tags, and is never published to AGOL as a tag. The steward may type `;` or `,` between tags; the catalogue stores `;`. See `pipeline/steward_fields.py`. |
 | `terms_of_use`     | string                  | Data-sharing and privacy conditions: who may use the data, for what, with what restrictions (redistribution, attribution, sensitive-species buffering, First Nations data sovereignty, etc.). |
 | `acknowledgements` | string                  | Credit line for the data author(s) and any publications to cite when using the dataset. Separate from `source` (organization of origin) and from `terms_of_use` (sharing/privacy). |
@@ -1805,14 +1805,25 @@ without auto-resolving. Drift detection follows the same
 
 Field comparison treats representational differences as non-drift:
 
-- **HTML-permitting fields** (description, accessInformation,
-  licenseInfo) compare semantic-equivalence — AGOL wraps plain text in
-  `<p>…</p>` on save, and that structural HTML is stripped before
-  comparing. Meaningful tags (`<a href>`, `<ul>`, …) the plain
-  catalogue can't represent **do** count as drift. Plain text remains
-  the catalogue norm; raw HTML in a catalogue column is a supported
-  escape hatch (see schema.sql "Future work: rich text" — Track 1,
-  2026-05-28). Markdown / dual-column approaches are deferred.
+- **Description** (0.9.3): the catalogue holds text with simple
+  formatting marks and AGOL holds HTML. AGOL's HTML is converted to
+  marks before comparing (`rich_text.matches_agol`), so the different
+  ways AGOL's editor writes the same formatting are not drift. A real
+  text change, a change in supported formatting, or styling the marks
+  cannot hold (colour, font size, underline, alignment, images, tables,
+  headings) is drift. `pull --accept` stores the marks, lists the
+  styling it drops, and sends the cleaned HTML back so both sides
+  match; a heading is kept as a bold line. Plain text pushed before
+  0.9.3 still compares equal until its next push.
+- **accessInformation and licenseInfo** (acknowledgements, terms of
+  use) stay plain text in the catalogue and compare by
+  semantic-equivalence: AGOL wraps plain text in `<p>…</p>` on save,
+  and that structural HTML is stripped before comparing. Meaningful
+  tags (`<a href>`, `<ul>`, …) count as drift.
+- **Push guard** (0.9.3): `push()` stops, and flags the row
+  `pending_pull`, when the AGOL item's `modified` is later than
+  `last_synced_at`, so an edit made on AGOL is never overwritten before
+  the steward has seen it. `pull --reject` overwrites on purpose.
 - **Categories** strip AGOL's `/Categories/` path prefix before
   comparison, so a just-pushed item doesn't false-flag.
 
@@ -2013,7 +2024,8 @@ Load with `launchctl load ~/Library/LaunchAgents/net.y2y.agol-reconcile.plist`.
 
 Multi-rendition (one dataset → both FS and VTL); persistent per-item
 sharing override column; async job-monitor for large-raster republish;
-multi-user contributor flow; Markdown / dual-column rich text; an audit
+multi-user contributor flow; formatting for terms of use (the
+description has it since 0.9.3); an audit
 of AGOL content outside the Conservation Atlas group.
 
 ---
