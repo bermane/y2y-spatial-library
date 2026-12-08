@@ -392,6 +392,45 @@ def _agol_auto_push_enabled() -> bool:
         return False
 
 
+def _sync_statuses(db_path: Path, dataset_ids: list[str]) -> dict[str, str]:
+    """The current ``sync_status`` of each dataset (missing rows left out)."""
+    from . import inventory_manager
+
+    if not db_path.exists():
+        return {}
+    found: dict[str, str] = {}
+    for dataset_id in dataset_ids:
+        row = inventory_manager.get_dataset(db_path, dataset_id)
+        if row is not None:
+            found[dataset_id] = row.get("sync_status") or "unpublished"
+    return found
+
+
+def _report_push_stopped(db_path: Path, before: dict[str, str]) -> None:
+    """Say so when a push was stopped to protect an edit made on AGOL.
+
+    ``before`` is :func:`_sync_statuses` taken before the command ran.
+    A dataset that was not waiting on a pull then and is now was
+    stopped by the push guard (``agol_sync._stop_push_for_agol_edit``).
+    """
+    if not before or not _agol_auto_push_enabled():
+        return
+    after = _sync_statuses(db_path, list(before))
+    for dataset_id, status in after.items():
+        if status == "pending_pull" and before.get(dataset_id) != "pending_pull":
+            console.print(
+                f"  [yellow]not sent to ArcGIS Online[/yellow]: "
+                f"{dataset_id} was edited on ArcGIS Online after the last "
+                "sync, so nothing there was overwritten. Your change is "
+                "saved in the catalogue."
+            )
+            console.print(
+                f"  Review with `y2y agol-sync pull {dataset_id}`, then "
+                "`--accept` to keep the ArcGIS Online edit or `--reject` "
+                "to overwrite it with the catalogue."
+            )
+
+
 def _confirm_agol_removal(
     db_path: Path, dataset_id: str, *, new_status: str, skip_confirm: bool,
 ) -> dict | None:
@@ -553,6 +592,7 @@ def update(
         if removal_row is not None and removal_row.get("status") == "deprecated":
             removal_row = None  # already deprecated; nothing new to report
 
+    sync_before = _sync_statuses(db_path, [dataset_id])
     try:
         row = lifecycle.update(
             db_path,
@@ -570,6 +610,7 @@ def update(
     console.print(f"  date_modified: [cyan]{row.get('date_modified')}[/cyan]")
     if row.get("status") == "deprecated":
         _report_agol_removal(db_path, dataset_id, removal_row)
+    _report_push_stopped(db_path, sync_before)
     _auto_export_xlsx(ctx)
 
 
@@ -587,6 +628,7 @@ def rename(ctx: click.Context, dataset_id: str, new_path: str, actor: str | None
     from . import lifecycle
 
     db_path, library, _ = _resolve_paths(ctx.obj["root"])
+    sync_before = _sync_statuses(db_path, [dataset_id])
 
     try:
         row = lifecycle.rename(
@@ -602,6 +644,7 @@ def rename(ctx: click.Context, dataset_id: str, new_path: str, actor: str | None
         f"[green]rename complete[/green] — "
         f"dataset_id=[bold]{dataset_id}[/bold] file_path=[cyan]{row['file_path']}[/cyan]"
     )
+    _report_push_stopped(db_path, sync_before)
     _auto_export_xlsx(ctx)
 
 
@@ -629,6 +672,7 @@ def refresh(ctx: click.Context, dataset_id: str, actor: str | None) -> None:
 
     db_path, library, _ = _resolve_paths(ctx.obj["root"])
     before = inventory_manager.get_dataset(db_path, dataset_id) or {}
+    sync_before = _sync_statuses(db_path, [dataset_id])
 
     try:
         row = lifecycle.refresh(
@@ -649,6 +693,7 @@ def refresh(ctx: click.Context, dataset_id: str, actor: str | None) -> None:
             f"  the dataset was due for an update; next update due: "
             f"[cyan]{str(row.get('next_update_due'))[:10]}[/cyan]"
         )
+    _report_push_stopped(db_path, sync_before)
     _auto_export_xlsx(ctx)
 
 
@@ -1127,6 +1172,9 @@ def apply_edits(
         raise click.ClickException(
             f"the backup could not be made, so nothing was changed: {exc}"
         )
+    sync_before = _sync_statuses(
+        db_path, [edit.dataset_id for edit in plan.edits],
+    )
     try:
         applied = sheet_edits.apply_plan(
             db_path, plan,
@@ -1145,6 +1193,7 @@ def apply_edits(
     for edit in applied:
         if edit.dataset_id in removal_rows:
             _report_agol_removal(db_path, edit.dataset_id, removal_rows[edit.dataset_id])
+    _report_push_stopped(db_path, sync_before)
     try:
         export_xlsx.export(db_path, xlsx_path, discard_edits=True)
     except Exception as exc:
@@ -1625,22 +1674,37 @@ def _print_push_results(results, *, dry_run: bool) -> None:
         console.print("[yellow]no rows to push[/yellow]")
         return
 
-    n_ok = sum(1 for r in results if r.error is None)
-    n_err = len(results) - n_ok
+    from . import agol_sync
+
+    stopped = [
+        r for r in results
+        if r.error is None and r.note.startswith(agol_sync.PUSH_STOPPED_PREFIX)
+    ]
+    n_ok = sum(1 for r in results if r.error is None) - len(stopped)
+    n_err = len(results) - n_ok - len(stopped)
 
     if dry_run:
         console.print(
             f"[bold]Dry-run: would push {len(results)} row(s)[/bold]"
         )
     else:
-        headline = "green" if n_err == 0 else "yellow"
+        headline = "green" if n_err == 0 and not stopped else "yellow"
         console.print(
             f"[{headline}]push complete[/{headline}] — "
             f"ok: [bold]{n_ok}[/bold], failed: [bold]{n_err}[/bold]"
+            + (
+                f", not sent (edited on ArcGIS Online): "
+                f"[bold]{len(stopped)}[/bold]" if stopped else ""
+            )
         )
 
     for r in results:
-        if r.error:
+        if r in stopped:
+            console.print(
+                f"  [yellow]![/yellow] {r.dataset_id}: {r.note}",
+                highlight=False,
+            )
+        elif r.error:
             console.print(
                 f"  [red]✗[/red] {r.dataset_id}: {r.error}"
             )
@@ -1711,15 +1775,19 @@ def agol_sync_adopt(
 @click.argument("dataset_id", required=False)
 @click.option(
     "--all-pending", "all_pending", is_flag=True,
-    help="Surface diffs for every row with sync_status='pending_pull'. "
-         "Mutually exclusive with a dataset_id argument and with "
-         "--accept / --reject (batch mode never auto-resolves).",
+    help="Every layer that is waiting on a pull. Alone: show what "
+         "changed on ArcGIS Online for each. With --accept: keep the "
+         "ArcGIS Online edits for all of them, after one confirmation. "
+         "Cannot be combined with a dataset_id or with --reject.",
 )
 @click.option(
     "--accept", "accept", is_flag=True,
     help="Absorb AGOL's drifted text fields into the catalogue "
          "(title / summary / description / tags / acknowledgements / "
-         "terms_of_use). The `categories` diff is filesystem-bound "
+         "terms_of_use). The description is stored with simple "
+         "formatting marks; styling the catalogue cannot hold is listed "
+         "first and removed from ArcGIS Online once you confirm. The "
+         "`categories` diff is filesystem-bound "
          "and skipped with an internal_notes annotation; change the "
          "category with `y2y rename` if needed. Marks sync_status='clean'.",
 )
@@ -1728,6 +1796,10 @@ def agol_sync_adopt(
     help="Re-push catalogue values to AGOL, overwriting whatever "
          "drifted there. Flips sync_status to pending_push first and "
          "delegates to push().",
+)
+@click.option(
+    "--yes", "-y", "skip_confirm", is_flag=True,
+    help="With --accept: do not ask for confirmation.",
 )
 @click.option(
     "--actor", default=None,
@@ -1740,6 +1812,7 @@ def agol_sync_pull(
     all_pending: bool,
     accept: bool,
     reject: bool,
+    skip_confirm: bool,
     actor: str | None,
 ) -> None:
     """Pull AGOL state back into the catalogue.
@@ -1753,18 +1826,21 @@ def agol_sync_pull(
     * --reject:              re-push catalogue values to AGOL.
 
     Batch mode (--all-pending): iterates every pending_pull row and
-    surfaces its diff (no auto-resolution). The steward then runs
-    `pull <id> --accept` or `--reject` per row.
+    surfaces its diff. Add --accept to keep the ArcGIS Online edits for
+    every waiting layer after one confirmation.
+
+    --accept first lists what will change, including any description
+    styling the catalogue cannot hold (colour, font size, underline,
+    images, tables). That styling is removed from ArcGIS Online.
     """
     from . import agol_config, agol_sync
 
     if accept and reject:
         raise click.UsageError("--accept and --reject are mutually exclusive")
-    if all_pending and (accept or reject):
+    if all_pending and reject:
         raise click.UsageError(
-            "--all-pending does not accept --accept / --reject; "
-            "batch mode never auto-resolves. Resolve each row "
-            "individually with `pull <id> --accept|--reject`."
+            "--all-pending cannot be combined with --reject. Overwrite "
+            "ArcGIS Online one layer at a time with `pull <id> --reject`."
         )
     if all_pending and dataset_id:
         raise click.UsageError(
@@ -1790,20 +1866,71 @@ def agol_sync_pull(
 
     actor_name = actor or _default_actor()
 
+    if accept:
+        # Show what accepting will change, and what styling is lost,
+        # before anything is written. One confirmation covers the batch.
+        try:
+            previews = agol_sync.preview_accept(
+                db_path, gis, None if all_pending else [dataset_id],
+            )
+        except agol_sync.AgolError as exc:
+            raise click.ClickException(str(exc))
+        to_accept = [p for p in previews if p.fields and not p.error]
+        for p in previews:
+            if p.error:
+                console.print(
+                    f"[red]{p.dataset_id}[/red] {p.title}: {p.error}",
+                    highlight=False,
+                )
+            elif p.fields:
+                console.print(
+                    f"[bold]{p.dataset_id}[/bold] {p.title}: takes "
+                    f"{', '.join(p.fields)} from ArcGIS Online",
+                    highlight=False,
+                )
+                if p.dropped_styling:
+                    console.print(
+                        "  [yellow]description styling that will be "
+                        "removed[/yellow]: "
+                        + ", ".join(p.dropped_styling),
+                        highlight=False,
+                    )
+        if all_pending and not to_accept:
+            console.print(
+                "[green]nothing to accept[/green]: no layer is waiting "
+                "on a pull with a difference."
+            )
+        if to_accept:
+            if any(p.dropped_styling for p in to_accept):
+                console.print(
+                    "The words are kept. Only the styling listed above is "
+                    "removed, in the catalogue and on ArcGIS Online."
+                )
+            question = (
+                f"Accept the ArcGIS Online edits for {len(to_accept)} "
+                "layer(s)?" if all_pending
+                else "Accept the ArcGIS Online edits for this layer?"
+            )
+            if not skip_confirm and not click.confirm(question, default=False):
+                console.print("[yellow]aborted[/yellow]: nothing was changed")
+                raise click.exceptions.Exit(1)
+
     if all_pending:
         results = agol_sync.pull_all_pending(
             db_path, gis, cfg,
             library_root=library, actor=actor_name,
+            resolution=resolution,
         )
         if not results:
             console.print(
                 "[green]pull --all-pending complete[/green] — "
-                "no rows with sync_status='pending_pull'."
+                "no layer is waiting on a pull."
             )
             return
         console.print(
             f"[green]pull --all-pending complete[/green] — "
-            f"[bold]{len(results)}[/bold] row(s) surfaced:"
+            f"[bold]{len(results)}[/bold] row(s) "
+            + ("accepted:" if accept else "surfaced:")
         )
         for r in results:
             colour = "red" if r.error else (

@@ -4,6 +4,32 @@ Releases of the `y2y` pipeline code. The newest release is at the top. Each
 release is a git tag (`vX.Y.Z`) on `main`, and `y2y --version` prints the
 version that is installed.
 
+## 0.9.3 - UNRELEASED
+
+- Formatted descriptions. A dataset's `description` can now carry simple
+  formatting that shows on ArcGIS Online: a blank line starts a new
+  paragraph, a new line in the cell is a line break, `**text**` is bold,
+  `*text*` is italic, lines starting with `- ` or `1. ` make a list, and
+  `[label](https://...)` is a link. A bare web address becomes a clickable
+  link. Descriptions already in the catalogue need no change, and their line
+  breaks now show on ArcGIS Online. `summary`, `terms_of_use` and
+  `acknowledgements` stay plain text.
+- Style a description on ArcGIS Online and bring it back.
+  `y2y agol-sync pull <id> --accept` stores the description with those marks
+  instead of HTML. A heading comes back as a bold line. Styling the catalogue
+  cannot hold (colour, font size, underline, alignment, images, tables) is
+  listed first and, once you confirm, removed from ArcGIS Online as well, so
+  both sides match. The words are always kept.
+- `y2y agol-sync pull --all-pending --accept` accepts every layer that is
+  waiting on a pull, after one list and one confirmation. `--yes` skips the
+  question.
+- A push no longer overwrites an edit made on ArcGIS Online that has not been
+  pulled yet. If the layer was changed on ArcGIS Online after the last sync,
+  the push stops, your catalogue change is kept, and the layer is flagged for
+  `y2y agol-sync pull`. `pull --reject` still overwrites on purpose.
+- The weekly check no longer reports a description as edited just because
+  ArcGIS Online stored the same formatting in a different way.
+
 ## 0.9.2 - 2026-12-07
 
 - `y2y ingest --approve` no longer fails with "source file ... not found in
