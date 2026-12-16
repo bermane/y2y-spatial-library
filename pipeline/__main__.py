@@ -234,13 +234,16 @@ def _auto_export_xlsx(ctx: click.Context) -> None:
 )
 @click.pass_context
 def ingest(ctx: click.Context, approve_flag: bool, actor: str | None) -> None:
-    """Phase 1 (default): scan queue/incoming/ → queue/processing/pending.xlsx.
+    """Phase 1 (default): scan queue/incoming/ → pending.xlsx (the review sheet).
+
+    The review sheet is kept in the software folder's `pending` folder,
+    outside the synced data folder. Each run prints where it is.
 
     Phase 2 (--approve): validate ready rows in pending.xlsx and promote
     into library/ + inventory.db.
     """
     from . import ingest as ingest_mod
-    from . import inventory_manager
+    from . import inventory_manager, pending_sheet
 
     root: Path = ctx.obj["root"]
     incoming = root / "queue" / "incoming"
@@ -248,12 +251,29 @@ def ingest(ctx: click.Context, approve_flag: bool, actor: str | None) -> None:
     rejected = root / "queue" / "rejected"
     db_path, library, _ = _resolve_paths(root)
 
+    # The review sheet lives outside the synced data folder. A sheet
+    # left in queue/processing/ by 0.9.3 or earlier is carried over once.
+    pending_path = pending_sheet.default_pending_path()
+    try:
+        carried = pending_sheet.carry_over(
+            processing / pending_sheet.PENDING_FILENAME, pending_path,
+        )
+    except inventory_manager.InventoryLockedError as exc:
+        raise click.ClickException(str(exc))
+    if carried:
+        console.print(
+            f"The review sheet has moved out of the synced data folder. "
+            f"[bold]{carried}[/bold] waiting row(s) were carried over to "
+            f"[cyan]{pending_path}[/cyan]"
+        )
+
     if approve_flag:
         try:
             result = ingest_mod.approve(
                 processing, library, db_path,
                 actor=actor or _default_actor(),
                 auto_push=True,
+                pending_path=pending_path,
             )
         except inventory_manager.InventoryLockedError as exc:
             raise click.ClickException(str(exc))
@@ -316,6 +336,7 @@ def ingest(ctx: click.Context, approve_flag: bool, actor: str | None) -> None:
         incoming, processing, rejected,
         library_root=library, db_path=db_path,
         actor=actor or _default_actor(),
+        pending_path=pending_path,
     )
 
     console.print(

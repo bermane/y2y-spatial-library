@@ -19,6 +19,12 @@ queue/archived/**
 !queue/archived/
 !queue/archived/.gitkeep
 
+# --- Review sheet ---
+# pending.xlsx, the ingest review sheet. Kept beside the code, outside
+# the data root, because Excel cannot save a OneDrive-synced workbook
+# that the pipeline rewrites. Never in git.
+pending/
+
 # --- Catalogue backups ---
 # Copies of inventory.db made automatically before a catalogue
 # migration (pipeline/migrate.py). Kept beside the code, outside the
