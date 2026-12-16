@@ -407,7 +407,9 @@ Run: `y2y ingest`.
    (see §15, "Choosing `agol_format` for a vector"). Auto-propose `target_filename` by
    slugifying the source stem and swapping to the canonical extension
    (`.gpkg` for vector, `.tif` for raster).
-4. Append the row to `queue/processing/pending.xlsx`.
+4. Append the row to the review sheet, `pending.xlsx` (kept in the
+   software folder's `pending/` folder since 0.9.4, outside the synced
+   data root; see `pipeline/pending_sheet.py`).
 5. **No format/CRS/naming validation runs in this phase.** Those rules
    describe the canonical *output*, not the source — they run in
    Phase 3 against the transformed file.
@@ -508,8 +510,9 @@ When `pending.xlsx` has no rows left, the file is deleted.
 
 ### Behaviour decisions
 
-- **Persistent review sheet.** There is exactly one
-  `queue/processing/pending.xlsx`. It is created on the first scan and
+- **Persistent review sheet.** There is exactly one `pending.xlsx`
+  (in the software folder's `pending/` folder; up to 0.9.3 it was
+  `queue/processing/pending.xlsx`). It is created on the first scan and
   reused across subsequent scans — new rows append, existing rows are
   left alone. The file is deleted only when it is empty (every row has
   been promoted or manually moved to `queue/rejected/`).

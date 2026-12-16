@@ -112,7 +112,7 @@
 
 <h2 class="sec">Ingest new data &nbsp;·&nbsp; scan → review → approve</h2>
 <pre><span class="k">y2y ingest</span>                                            <span class="c"># scan queue\incoming\ → pending.xlsx</span>
-<span class="k">start</span> "$env:Y2Y_ROOT\queue\processing\pending.xlsx"  <span class="c"># fill fields, set ready=TRUE, close Excel</span>
+<span class="k">start</span> C:\Y2Y\y2y-spatial-library\pending\pending.xlsx  <span class="c"># fill fields, set ready=TRUE, close Excel</span>
 <span class="k">y2y ingest --approve</span>                                  <span class="c"># validate + file into library + catalogue + publish</span>
 <span class="k">y2y agol-sync status</span>                                  <span class="c"># clean = published; unpublished = push it by hand</span></pre>
 <div class="note">Sheet colours: <strong>blue</strong> = you fill, goes to ArcGIS Online · <strong>orange</strong> = you fill, stays in the catalogue · <strong>grey / mauve</strong> = don't touch (lighter shade = optional; see the <code>legend</code> tab). <code>tags</code>: separate with <code>;</code>, or enter <code>NA</code> for none. <code>category</code> must be one of the 10 exact names (reference §2). Rasters need <code>classification</code>: <code>continuous</code> or <code>categorical</code>. <code>update_frequency</code>: <code>quarterly</code>, <code>biannually</code> or <code>annually</code>, or leave <code>NA</code> if no updates are expected.</div>
@@ -120,7 +120,7 @@
 <h2 class="sec">Add a layer another organisation hosts &nbsp;·&nbsp; no download, no storage credits</h2>
 <pre><span class="k">notepad</span> "$env:Y2Y_ROOT\queue\incoming\external_layers.txt"  <span class="c"># one address per line (.../MapServer/8), save, close</span>
 <span class="k">y2y ingest</span>                                            <span class="c"># each address → a row in pending.xlsx</span>
-<span class="k">start</span> "$env:Y2Y_ROOT\queue\processing\pending.xlsx"  <span class="c"># fill fields, set ready=TRUE, close Excel</span>
+<span class="k">start</span> C:\Y2Y\y2y-spatial-library\pending\pending.xlsx  <span class="c"># fill fields, set ready=TRUE, close Excel</span>
 <span class="k">y2y ingest --approve</span>                                  <span class="c"># catalogue row + our own AGOL item pointing at their service</span></pre>
 <div class="note">The address is the URL on the provider's ArcGIS Online item page. A WMS link from the BC Data Catalogue also works: <code>y2y ingest</code> converts it to the ArcGIS address, and the <code>notes</code> column says so. An address that could not be added stays in the file with the reason printed.<br>Put the provider's licence in <code>terms_of_use</code>. Leave <code>agol_format</code> (<code>external-layer</code>), <code>source_url</code> and <code>target_filename</code> alone. All other fields work as for a file, including <code>update_frequency</code>. Change its category later with <code>y2y update &lt;id&gt; --set category="…"</code>. When it is due for an update, check the provider's layer, then <code>y2y refresh &lt;id&gt;</code>.</div>
 

@@ -4,6 +4,19 @@ Releases of the `y2y` pipeline code. The newest release is at the top. Each
 release is a git tag (`vX.Y.Z`) on `main`, and `y2y --version` prints the
 version that is installed.
 
+## 0.9.4 - unreleased
+
+- The review sheet has moved out of the synced data folder. `pending.xlsx`
+  is now kept in the software folder, at
+  `C:\Y2Y\y2y-spatial-library\pending\pending.xlsx`. In the SharePoint
+  folder, Excel opened it read-only after every ingest ("unsaved merge
+  changes"), because `y2y` rewrites the file and Excel keeps its own synced
+  copy. `y2y ingest` prints where the sheet is. Source files still go in the
+  data folder's `queue\incoming`, as before.
+- Rows still waiting in the old sheet (`queue\processing\pending.xlsx`) are
+  carried over automatically the next time `y2y ingest` runs, and the old
+  sheet is removed. Nothing needs to be retyped.
+
 ## 0.9.3 - 2026-12-08
 
 - Formatted descriptions. A dataset's `description` can now carry simple

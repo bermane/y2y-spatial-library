@@ -154,6 +154,7 @@ def scan(
     library_root: Path | None = None,
     db_path: Path | None = None,
     actor: str = "scan",
+    pending_path: Path | None = None,
 ) -> ScanResult:
     """Phase 1: lenient acceptance + source-metadata capture.
 
@@ -177,7 +178,8 @@ def scan(
     processing_dir.mkdir(parents=True, exist_ok=True)
     rejected_dir.mkdir(parents=True, exist_ok=True)
 
-    pending_path = processing_dir / pending_sheet.PENDING_FILENAME
+    if pending_path is None:
+        pending_path = processing_dir / pending_sheet.PENDING_FILENAME
     new_rows: list[dict[str, Any]] = []
     accepted = 0
     rejected = 0
@@ -286,7 +288,7 @@ def scan(
         url_list = external.find_url_list(incoming_dir)
         if url_list is not None:
             external_results = external.add_from_file(
-                url_list, processing_dir, db_path,
+                url_list, processing_dir, db_path, pending_path=pending_path,
             )
 
     return ScanResult(
@@ -308,6 +310,7 @@ def approve(
     actor: str,
     archived_dir: Path | None = None,
     auto_push: bool = False,
+    pending_path: Path | None = None,
 ) -> ApproveResult:
     """Phase 3: transform → validate → snapshot → promote → archive source.
 
@@ -320,7 +323,8 @@ def approve(
     of truth). The CLI's ``y2y ingest --approve`` sets this to True
     by default; tests and library callers leave it False.
     """
-    pending_path = processing_dir / pending_sheet.PENDING_FILENAME
+    if pending_path is None:
+        pending_path = processing_dir / pending_sheet.PENDING_FILENAME
     if archived_dir is None:
         archived_dir = processing_dir.parent / "archived"
     archived_dir.mkdir(parents=True, exist_ok=True)

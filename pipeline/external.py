@@ -490,6 +490,7 @@ def add_external(
     db_path: Path,
     *,
     timeout: int = DEFAULT_TIMEOUT,
+    pending_path: Path | None = None,
 ) -> AddResult:
     """Read a service's description and add it to ``pending.xlsx``.
 
@@ -513,7 +514,8 @@ def add_external(
             )
 
     processing_dir.mkdir(parents=True, exist_ok=True)
-    pending_path = processing_dir / pending_sheet.PENDING_FILENAME
+    if pending_path is None:
+        pending_path = processing_dir / pending_sheet.PENDING_FILENAME
     for row in pending_sheet.load_pending(pending_path):
         if row.get("source_url") == info.url:
             raise ExternalError(
@@ -558,6 +560,7 @@ def add_from_file(
     db_path: Path,
     *,
     timeout: int = DEFAULT_TIMEOUT,
+    pending_path: Path | None = None,
 ) -> UrlListResult:
     """Add every address in ``list_path`` to ``pending.xlsx``.
 
@@ -581,7 +584,10 @@ def add_from_file(
             continue
         try:
             added.append(
-                add_external(address, processing_dir, db_path, timeout=timeout)
+                add_external(
+                    address, processing_dir, db_path,
+                    timeout=timeout, pending_path=pending_path,
+                )
             )
         except ExternalError as exc:
             failed.append((address, str(exc)))

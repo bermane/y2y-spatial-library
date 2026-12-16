@@ -1,4 +1,9 @@
-"""Management of queue/processing/pending.xlsx — the Phase-1 review sheet.
+"""Management of pending.xlsx — the Phase-1 review sheet.
+
+The sheet lives in the ``pending`` folder of the software folder, not in
+the data root: the data root is synced by OneDrive, and Excel cannot
+save a synced workbook that the pipeline keeps rewriting (it opens it
+read-only and asks to merge). See :func:`default_pending_dir`.
 
 The sheet is persistent across scans (DESIGN.md §8). On each scan the
 pipeline appends rows for newly-staged datasets; on approve it removes
@@ -19,6 +24,7 @@ ingestion workflow.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any
 
@@ -29,6 +35,10 @@ from .inventory_manager import assert_not_locked
 
 PENDING_FILENAME = "pending.xlsx"
 PENDING_SHEET_NAME = "pending"
+
+# The software folder (the repository checkout).
+SOFTWARE_ROOT = Path(__file__).resolve().parents[1]
+PENDING_DIR_ENV = "Y2Y_PENDING_DIR"
 
 READY_COLUMN = "ready"
 ERROR_COLUMN = "_validation_error"
@@ -121,6 +131,47 @@ COLUMNS: list[tuple[str, str]] = [
     ("agol_item_id", "agol_state"),
 ]
 COLUMN_NAMES: list[str] = [name for name, _ in COLUMNS]
+
+
+def default_pending_dir() -> Path:
+    """Where the review sheet lives.
+
+    ``$Y2Y_PENDING_DIR`` if set; else ``pending`` in the software folder
+    (the checkout that holds ``pyproject.toml``); else ``~/.y2y/pending``
+    for an install that is not a checkout. Never the data root.
+    """
+    override = os.environ.get(PENDING_DIR_ENV)
+    if override:
+        return Path(override)
+    if (SOFTWARE_ROOT / "pyproject.toml").exists():
+        return SOFTWARE_ROOT / "pending"
+    return Path.home() / ".y2y" / "pending"
+
+
+def default_pending_path() -> Path:
+    """Full path of the review sheet (see :func:`default_pending_dir`)."""
+    return default_pending_dir() / PENDING_FILENAME
+
+
+def carry_over(old_path: Path, new_path: Path) -> int:
+    """Move the rows of a sheet left at ``old_path`` into ``new_path``.
+
+    Up to 0.9.3 the sheet was ``queue/processing/pending.xlsx`` in the
+    data root. Rows still waiting there are added to the sheet in its
+    new place (rows already there are kept, matched by ``dataset_id``)
+    and the old file is deleted. Returns the number of rows found in
+    the old sheet; 0 when there is no old sheet.
+
+    Refuses while Excel has the old sheet open.
+    """
+    if not old_path.exists() or old_path.resolve() == new_path.resolve():
+        return 0
+    assert_not_locked(old_path)
+    rows = load_pending(old_path)
+    if rows:
+        append_pending(new_path, rows)
+    old_path.unlink()
+    return len(rows)
 
 
 def load_pending(path: Path) -> list[dict[str, Any]]:

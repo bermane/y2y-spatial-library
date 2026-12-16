@@ -70,8 +70,13 @@ y2y ingest [--approve] [--actor TEXT]
 Two phases of one command:
 
 - **Phase 1 (default, no flag) — scan.** Walks `queue/incoming/`,
-  inspects each file, and stages accepted source datasets into
-  `queue/processing/pending.xlsx` for review. Rejected files go to
+  inspects each file, and stages accepted source datasets into the
+  review sheet, `pending.xlsx`, for review. The sheet is kept in the
+  software folder (`C:\Y2Y\y2y-spatial-library\pending\pending.xlsx`),
+  not in the synced data folder, because Excel cannot save a
+  OneDrive-synced workbook that `y2y` rewrites. The staged source files
+  stay in `queue/processing/`. A sheet left in `queue/processing/` by
+  0.9.3 or earlier is carried over on the next `y2y ingest`. Rejected files go to
   `queue/rejected/` with a `.rejected.yaml` sidecar explaining why.
   `.vtpk` files are dispatched to VTPK-ingest handling (filed into
   `library/vtpk/`, matched to a catalogue row by file stem). A GPKG and
@@ -147,7 +152,7 @@ sheet and the command says how many. Nothing else is needed.
 ```powershell
 # drop files into queue\incoming\
 y2y ingest
-start "$env:Y2Y_ROOT\queue\processing\pending.xlsx"   # edit + set ready=TRUE, close Excel
+start C:\Y2Y\y2y-spatial-library\pending\pending.xlsx  # edit + set ready=TRUE, close Excel
 y2y ingest --approve
 ```
 
@@ -243,7 +248,7 @@ a library file is different:
 #   https://maps.gov.bc.ca/arcgis/rest/services/whse/bcgw_pub_whse_wildlife_inventory/MapServer/8
 notepad "$env:Y2Y_ROOT\queue\incoming\external_layers.txt"
 y2y ingest
-start "$env:Y2Y_ROOT\queue\processing\pending.xlsx"   # fill the row, set ready=TRUE, close Excel
+start C:\Y2Y\y2y-spatial-library\pending\pending.xlsx  # fill the row, set ready=TRUE, close Excel
 y2y ingest --approve
 ```
 
@@ -1089,6 +1094,7 @@ about 1.2 credits per GB per month.
 | `Y2Y_AGOL_TEST_PRIVATE` | `false` | **Test machines only.** `true` = everything this machine publishes is private to its owner and is not shared to the organisation or the Atlas group, and reconcile does not share anything to the group. Never set it on the steward's machine. |
 | `Y2Y_AGOL_PROFILE`    | `y2y`   | Override the cached OAuth profile name. |
 | `Y2Y_BACKUP_DIR`      | `backups` in the software folder | Where the copy of the catalogue goes before a migration. |
+| `Y2Y_PENDING_DIR`     | `pending` in the software folder | Where the review sheet `pending.xlsx` is kept. Keep it outside any synced folder. |
 
 Optional config file: `~/.y2y/agol_config.yaml` (portal URL, profile
 name, group name, client id). Resolved group id cached in
@@ -1099,7 +1105,8 @@ name, group name, client id). Resolved group id cached in
 | Path                       | Role |
 | -------------------------- | ---- |
 | `queue/incoming/`          | Drop new source files (+ `.vtpk`) here. |
-| `queue/processing/`        | `pending.xlsx` review sheet during ingest. |
+| `queue/processing/`        | Staged source files, one folder per dataset, until approved. |
+| `pending/` (software folder, not the data root) | `pending.xlsx` review sheet during ingest. |
 | `queue/rejected/`          | Rejected files + `.rejected.yaml` sidecars. |
 | `queue/archived/`          | Source bundles, post-approval. |
 | `library/spatial/`         | Canonical typed datasets (source-of-truth files). |
@@ -1133,7 +1140,7 @@ y2y agol-sync init-categories
 ```powershell
 # drop files into queue\incoming\
 y2y ingest
-start "$env:Y2Y_ROOT\queue\processing\pending.xlsx"   # fill fields, set ready=TRUE
+start C:\Y2Y\y2y-spatial-library\pending\pending.xlsx  # fill fields, set ready=TRUE
 y2y ingest --approve
 y2y reconcile --deep                       # confirm catalogue ↔ filesystem 1:1
 ```
