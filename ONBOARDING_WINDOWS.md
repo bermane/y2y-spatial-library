@@ -288,8 +288,10 @@ organization until you remove it in step 6.
 
 3. **Review** — open the sheet, fill the metadata, mark it ready:
    ```powershell
-   start "$env:Y2Y_ROOT\queue\processing\pending.xlsx"
+   start C:\Y2Y\y2y-spatial-library\pending\pending.xlsx
    ```
+   - The sheet is in the software folder, not in the SharePoint folder, so
+     Excel can always save it. `y2y ingest` prints where it is.
    - The header colours tell you what to touch: **blue** and **orange** columns
      are yours to fill (blue ones are published to ArcGIS Online), **grey** and
      **mauve** columns are filled automatically. A lighter shade means
@@ -638,7 +640,7 @@ title, tags, category and terms of use.
 ```powershell
 notepad "$env:Y2Y_ROOT\queue\incoming\external_layers.txt"
 y2y ingest
-start "$env:Y2Y_ROOT\queue\processing\pending.xlsx"
+start C:\Y2Y\y2y-spatial-library\pending\pending.xlsx
 y2y ingest --approve
 ```
 

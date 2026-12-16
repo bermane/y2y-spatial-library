@@ -218,6 +218,14 @@ def _backups_go_to_a_temp_folder(tmp_path_factory, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _pending_sheet_goes_to_a_temp_folder(tmp_path_factory, monkeypatch):
+    """Never write the review sheet into the real software folder."""
+    monkeypatch.setenv(
+        "Y2Y_PENDING_DIR", str(tmp_path_factory.mktemp("pending")),
+    )
+
+
+@pytest.fixture(autouse=True)
 def _agol_config_ignores_the_home_folder(tmp_path_factory, monkeypatch):
     """Never read or write this machine's own ``~/.y2y`` AGOL settings."""
     from pipeline import agol_config

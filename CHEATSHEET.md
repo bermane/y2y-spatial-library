@@ -17,7 +17,7 @@ Commands are shown for Windows PowerShell. The data folder is the one `Y2Y_ROOT`
 ### Ingest new data  ·  scan → review → approve
 ```powershell
 y2y ingest                                            # scan queue\incoming\ → pending.xlsx
-start "$env:Y2Y_ROOT\queue\processing\pending.xlsx"  # fill fields, set ready=TRUE, close Excel
+start C:\Y2Y\y2y-spatial-library\pending\pending.xlsx  # fill fields, set ready=TRUE, close Excel
 y2y ingest --approve                                  # validate + file into library + catalogue + publish
 y2y agol-sync status                                  # clean = published; unpublished = push it by hand
 ```
@@ -27,7 +27,7 @@ Sheet colours: **blue** = you fill, goes to ArcGIS Online · **orange** = you fi
 ```powershell
 notepad "$env:Y2Y_ROOT\queue\incoming\external_layers.txt"  # one address per line (.../MapServer/8), save, close
 y2y ingest                                            # each address → a row in pending.xlsx
-start "$env:Y2Y_ROOT\queue\processing\pending.xlsx"  # fill fields, set ready=TRUE, close Excel
+start C:\Y2Y\y2y-spatial-library\pending\pending.xlsx  # fill fields, set ready=TRUE, close Excel
 y2y ingest --approve                                  # catalogue row + our own AGOL item pointing at their service
 ```
 The address is the URL on the provider's ArcGIS Online item page. A WMS link from the BC Data Catalogue also works: `y2y ingest` converts it to the ArcGIS address, and the `notes` column says so. An address that could not be added stays in the file with the reason printed.
