@@ -100,7 +100,7 @@ The repository is public, so no login is needed.
 ```powershell
 > mkdir C:\Y2Y
 > cd C:\Y2Y
-> git clone https://github.com/bermane/y2y-spatial-library.git
+> git clone https://github.com/earthlineanalytics/y2y-spatial-library.git
 > cd y2y-spatial-library
 ```
 
