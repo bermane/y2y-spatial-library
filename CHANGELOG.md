@@ -4,7 +4,7 @@ Releases of the `y2y` pipeline code. The newest release is at the top. Each
 release is a git tag (`vX.Y.Z`) on `main`, and `y2y --version` prints the
 version that is installed.
 
-## 0.9.5 - unreleased
+## 0.9.5 - 2026-12-17
 
 - The code has moved to a new GitHub address:
   https://github.com/earthlineanalytics/y2y-spatial-library. The update
