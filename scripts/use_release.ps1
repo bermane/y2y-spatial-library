@@ -39,6 +39,11 @@ if ($edited.Count -gt 0) {
 }
 
 # --- 2. Fetch the release tags ------------------------------------------------
+# The repository moved to the earthlineanalytics account. Repoint older clones.
+$originUrl = (git remote get-url origin 2>$null)
+if ($originUrl -match "github\.com[:/]bermane/y2y-spatial-library") {
+    git remote set-url origin "https://github.com/earthlineanalytics/y2y-spatial-library.git"
+}
 Write-Host "Checking GitHub for releases ..." -ForegroundColor Cyan
 git fetch --quiet --tags origin
 if ($LASTEXITCODE -ne 0) {
